@@ -18,6 +18,21 @@ interface OverlaySlotProps {
   useSession?: <T>(selector: (snap: Record<string, unknown>) => T) => T
 }
 
+function parseCornerExponent(rawShape: string): number {
+  const shape = rawShape.trim().toLowerCase()
+  if (!shape || shape === 'round' || shape === 'initial' || shape === 'inherit') return 2
+  if (shape === 'squircle') return 4
+  if (shape === 'bevel') return 1
+  const match = shape.match(/superellipse\(\s*([+-]?\d*\.?\d+)\s*\)/)
+  if (match) {
+    const k = parseFloat(match[1])
+    if (Number.isFinite(k) && k > 0) {
+      return Math.max(1, Math.min(8, Math.pow(2, k)))
+    }
+  }
+  return 2
+}
+
 function findComposerCard(stage: HTMLElement): HTMLElement | null {
   // Walk up from overlayAnchor to find the actual rounded composer card (excluding outer wrappers that include the tok/s footer)
   let el: HTMLElement | null = stage.parentElement
@@ -41,14 +56,19 @@ export function createSeasonalOverlay(store: SeasonalFxStore) {
     const stageRef = useRef<HTMLDivElement | null>(null)
     const engineRef = useRef<SeasonalParticleEngine | null>(null)
     const prevSessionIdRef = useRef<string | undefined>(props.sessionId)
-    const [cardMetrics, setCardMetrics] = useState<{ height: number; radius: number }>({
+    const [cardMetrics, setCardMetrics] = useState<{
+      height: number
+      radius: number
+      cornerExponent: number
+    }>({
       height: 92,
       radius: 16,
+      cornerExponent: 2,
     })
     const [dark, setDark] = useState<boolean>(readDarkTheme)
     const [reducedMotion, setReducedMotion] = useState<boolean>(readReducedMotion)
 
-    // Measure the actual composer card height & border-radius dynamically (tracks empty->active transitions & multi-line typing)
+    // Measure the actual composer card height, border-radius & corner-shape dynamically
     useEffect(() => {
       const stage = stageRef.current
       if (!stage) return
@@ -56,10 +76,16 @@ export function createSeasonalOverlay(store: SeasonalFxStore) {
       if (!card) return
       const updateMetrics = () => {
         const rect = card.getBoundingClientRect()
+        const cs = getComputedStyle(card)
         const h = Math.round(rect.height)
-        const r = Math.round(parseFloat(getComputedStyle(card).borderTopLeftRadius || '16')) || 16
+        const r = Math.round(parseFloat(cs.borderTopLeftRadius || '16')) || 16
+        const cornerExponent = parseCornerExponent(cs.getPropertyValue('corner-shape') || '')
         if (h > 36) {
-          setCardMetrics((prev) => (prev.height === h && prev.radius === r ? prev : { height: h, radius: r }))
+          setCardMetrics((prev) =>
+            prev.height === h && prev.radius === r && Math.abs(prev.cornerExponent - cornerExponent) < 0.01
+              ? prev
+              : { height: h, radius: r, cornerExponent },
+          )
         }
       }
       updateMetrics()
@@ -178,6 +204,7 @@ export function createSeasonalOverlay(store: SeasonalFxStore) {
         nightBoost: snap.resolved.nightBoost,
         windFactor: snap.resolved.windFactor,
         platformRadius: cardMetrics.radius,
+        platformCornerExponent: cardMetrics.cornerExponent,
       }
 
       if (!engineRef.current) {
@@ -234,6 +261,7 @@ export function createSeasonalOverlay(store: SeasonalFxStore) {
       snap.resolved.nightBoost,
       snap.resolved.windFactor,
       cardMetrics.radius,
+      cardMetrics.cornerExponent,
     ])
 
     if (!activeEffect || reducedMotion) return null

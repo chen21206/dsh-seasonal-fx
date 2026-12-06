@@ -9,6 +9,7 @@ export interface EffectRenderOptions {
   nightBoost: boolean
   windFactor: number
   platformRadius?: number
+  platformCornerExponent?: number
 }
 
 interface Particle {
@@ -390,48 +391,75 @@ export class SeasonalParticleEngine {
     return Math.max(8, Math.min(28, raw))
   }
 
+  private get platformCornerExponent(): number {
+    const raw = this.options.platformCornerExponent ?? 2
+    return Math.max(1, Math.min(8, raw))
+  }
+
   private getEffectiveRadius(): number {
     return Math.max(0, Math.min(this.platformRadius, this.width * 0.15))
   }
 
   private getEdgeInset(): number {
-    // Extend smoothly along the upper corner arc (~22% of radius) so it hugs the curve nicely
-    return Math.max(2, this.getEffectiveRadius() * 0.22)
+    // Extend smoothly along the upper superellipse corner arc (~14% of radius) so it hugs the curve nicely
+    return Math.max(2, this.getEffectiveRadius() * 0.14)
   }
 
   private buildEdgeSampleXs(): number[] {
     const count = this.pileHeights.length
+    const r = this.getEffectiveRadius()
     const inset = this.getEdgeInset()
     const maxX = Math.max(inset, this.width - inset)
-    const xs: number[] = [inset]
-    for (let i = 0; i < count; i++) {
-      const x = Math.min(this.width, i * BUCKET_PX)
-      if (x > inset + 0.25 && x < maxX - 0.25) {
-        xs.push(x)
+    const leftDenseEnd = Math.min(maxX, r + 2)
+    const rightDenseStart = Math.max(inset, this.width - r - 2)
+    const xs: number[] = []
+    const pushX = (val: number) => {
+      if (xs.length === 0 || val - xs[xs.length - 1] > 0.25) {
+        xs.push(val)
       }
     }
-    if (maxX > inset + 0.25) {
-      xs.push(maxX)
+
+    // 1px dense sampling on the left superellipse corner for pixel-accurate hug
+    for (let x = inset; x < leftDenseEnd; x += 1) {
+      pushX(x)
     }
+    pushX(leftDenseEnd)
+
+    // Flat middle span at bucket resolution
+    for (let i = 0; i < count; i++) {
+      const x = Math.min(this.width, i * BUCKET_PX)
+      if (x > leftDenseEnd + 0.25 && x < rightDenseStart - 0.25) {
+        pushX(x)
+      }
+    }
+
+    // 1px dense sampling on the right superellipse corner
+    for (let x = rightDenseStart; x < maxX; x += 1) {
+      pushX(x)
+    }
+    pushX(maxX)
     return xs
   }
 
   /**
    * Exact outer-border Y coordinate of the composer card at horizontal position `x`.
-   * Because `.dsh-sfx-stage` is offset downward by `platformRadius`, `y = height - platformRadius`
-   * sits flush on the flat top border and the quarter-circle arc matches the CSS border-radius 1:1.
+   * Matches CSS `border-radius` + `corner-shape` (e.g. `superellipse(1.5)` -> n = 2^1.5) 1:1.
    */
   private platformY(x: number): number {
     const r = this.getEffectiveRadius()
     const flatY = this.height - this.platformRadius
+    if (r <= 0) return flatY
     const inset = this.getEdgeInset()
+    const n = this.platformCornerExponent
     if (x < r) {
-      const dx = r - Math.max(inset, x)
-      return flatY + (r - Math.sqrt(Math.max(0, r * r - dx * dx)))
+      const u = Math.min(1, Math.max(0, (r - Math.max(inset, x)) / r))
+      const v = Math.pow(Math.max(0, 1 - Math.pow(u, n)), 1 / n)
+      return flatY + r * (1 - v)
     }
     if (x > this.width - r) {
-      const dx = Math.min(this.width - inset, x) - (this.width - r)
-      return flatY + (r - Math.sqrt(Math.max(0, r * r - dx * dx)))
+      const u = Math.min(1, Math.max(0, (Math.min(this.width - inset, x) - (this.width - r)) / r))
+      const v = Math.pow(Math.max(0, 1 - Math.pow(u, n)), 1 / n)
+      return flatY + r * (1 - v)
     }
     return flatY
   }
