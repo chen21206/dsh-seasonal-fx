@@ -1238,7 +1238,7 @@ export class SeasonalParticleEngine {
       }
       for (let i = xs.length - 1; i >= 0; i--) {
         const x = xs[i]
-        ctx.lineTo(x, this.platformY(x) * this.cornerTaper(x))
+        ctx.lineTo(x, this.platformY(x))
       }
       ctx.closePath()
       ctx.fillStyle = dark ? 'rgba(18, 38, 22, 0.92)' : 'rgba(34, 72, 38, 0.72)'
@@ -1325,7 +1325,7 @@ export class SeasonalParticleEngine {
       }
       for (let i = xs.length - 1; i >= 0; i--) {
         const x = xs[i]
-        ctx.lineTo(x, this.platformY(x) * this.cornerTaper(x))
+        ctx.lineTo(x, this.platformY(x))
       }
       ctx.closePath()
 
@@ -1367,7 +1367,7 @@ export class SeasonalParticleEngine {
       }
       for (let i = xs.length - 1; i >= 0; i--) {
         const x = xs[i]
-        ctx.lineTo(x, this.platformY(x) * this.cornerTaper(x))
+        ctx.lineTo(x, this.platformY(x))
       }
       ctx.closePath()
 
@@ -1421,7 +1421,7 @@ export class SeasonalParticleEngine {
     }
     for (let i = xs.length - 1; i >= 0; i--) {
       const x = xs[i]
-      ctx.lineTo(x, this.platformY(x) * this.cornerTaper(x))
+      ctx.lineTo(x, this.platformY(x))
     }
     ctx.closePath()
 
