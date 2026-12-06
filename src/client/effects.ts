@@ -8,6 +8,7 @@ export interface EffectRenderOptions {
   dark: boolean
   nightBoost: boolean
   windFactor: number
+  platformRadius?: number
 }
 
 interface Particle {
@@ -93,9 +94,6 @@ const BASE_COUNT: Record<EffectKind, number> = {
 
 const BUCKET_PX = 3
 const MAX_SETTLED_ITEMS = 32
-const PLATFORM_RADIUS = 18
-const PLATFORM_DROP = 14
-const CORNER_INSET = 5
 
 /** Strict global caps so idle accumulation stays subtle and never blocks chat text. */
 const HARD_CAP: Record<EffectKind, number> = {
@@ -387,30 +385,61 @@ export class SeasonalParticleEngine {
     return max
   }
 
+  private get platformRadius(): number {
+    const raw = this.options.platformRadius ?? 16
+    return Math.max(8, Math.min(28, raw))
+  }
+
+  private getEffectiveRadius(): number {
+    return Math.max(0, Math.min(this.platformRadius, this.width * 0.15))
+  }
+
+  private getEdgeInset(): number {
+    // Stop cleanly along the upper corner arc (~42% of radius) so effects never droop onto side walls
+    return Math.max(4, this.getEffectiveRadius() * 0.42)
+  }
+
+  private buildEdgeSampleXs(): number[] {
+    const count = this.pileHeights.length
+    const inset = this.getEdgeInset()
+    const maxX = Math.max(inset, this.width - inset)
+    const xs: number[] = [inset]
+    for (let i = 0; i < count; i++) {
+      const x = Math.min(this.width, i * BUCKET_PX)
+      if (x > inset + 0.25 && x < maxX - 0.25) {
+        xs.push(x)
+      }
+    }
+    if (maxX > inset + 0.25) {
+      xs.push(maxX)
+    }
+    return xs
+  }
+
   /**
-   * Curved top-edge Y coordinate of the composer card platform at horizontal position `x`.
-   * Sits flush on the top border and gently follows the upper corner arc without drooping too far.
+   * Exact outer-border Y coordinate of the composer card at horizontal position `x`.
+   * Because `.dsh-sfx-stage` is offset downward by `platformRadius`, `y = height - platformRadius`
+   * sits flush on the flat top border and the quarter-circle arc matches the CSS border-radius 1:1.
    */
   private platformY(x: number): number {
-    const flatY = this.height - PLATFORM_DROP
-    const r = Math.min(PLATFORM_RADIUS, this.width * 0.15)
+    const r = this.getEffectiveRadius()
+    const flatY = this.height - this.platformRadius
+    const inset = this.getEdgeInset()
     if (x < r) {
-      const dx = r - Math.max(CORNER_INSET, x)
-      const curveDrop = r - Math.sqrt(Math.max(0, r * r - dx * dx))
-      return flatY + Math.min(PLATFORM_DROP, curveDrop)
+      const dx = r - Math.max(inset, x)
+      return flatY + (r - Math.sqrt(Math.max(0, r * r - dx * dx)))
     }
     if (x > this.width - r) {
-      const dx = Math.min(this.width - CORNER_INSET, x) - (this.width - r)
-      const curveDrop = r - Math.sqrt(Math.max(0, r * r - dx * dx))
-      return flatY + Math.min(PLATFORM_DROP, curveDrop)
+      const dx = Math.min(this.width - inset, x) - (this.width - r)
+      return flatY + (r - Math.sqrt(Math.max(0, r * r - dx * dx)))
     }
     return flatY
   }
 
   /** Smoothly tapers accumulation thickness down to 0 before the corner turns vertical. */
   private cornerTaper(x: number): number {
-    const fadeEnd = CORNER_INSET
-    const fadeStart = Math.min(PLATFORM_RADIUS + 4, this.width * 0.16)
+    const fadeEnd = this.getEdgeInset()
+    const fadeStart = Math.min(this.getEffectiveRadius() * 1.35, this.width * 0.16)
     if (x <= fadeEnd || x >= this.width - fadeEnd) return 0
     if (x < fadeStart) {
       const t = (x - fadeEnd) / Math.max(1, fadeStart - fadeEnd)
@@ -726,7 +755,7 @@ export class SeasonalParticleEngine {
   private spawn(randomY: boolean): Particle {
     const { effect, windFactor } = this.options
     const w = this.width
-    const flatY = this.height - PLATFORM_DROP
+    const flatY = this.height - this.platformRadius
     const y = randomY ? rand(0, flatY - 8) : rand(-24, -4)
     const color = this.pickColor(effect)
 
@@ -869,7 +898,7 @@ export class SeasonalParticleEngine {
     const { effect, windFactor, growthSpeed } = this.options
     const speedMult = GROWTH_SPEED_MULTIPLIER[growthSpeed]
     const w = this.width
-    const flatY = this.height - PLATFORM_DROP
+    const flatY = this.height - this.platformRadius
 
     if (this.clearing) {
       let settledBack = true
@@ -1044,7 +1073,7 @@ export class SeasonalParticleEngine {
         p.x = w + 16
       } else if (p.x > w + 24) {
         p.x = -16
-      } else if (p.y > flatY + PLATFORM_DROP + 8) {
+      } else if (p.y > flatY + this.platformRadius + 8) {
         this.particles[i] = this.spawn(false)
       }
     }
@@ -1197,18 +1226,19 @@ export class SeasonalParticleEngine {
 
     // 1. Thin deep-green root turf hugging the curved platform so the base looks dense & anchored
     if (count >= 2) {
+      const xs = this.buildEdgeSampleXs()
       ctx.save()
       ctx.beginPath()
-      for (let i = 0; i < count; i++) {
-        const x = Math.min(this.width, i * BUCKET_PX)
+      for (let i = 0; i < xs.length; i++) {
+        const x = xs[i]
         const turfH = 2.4 * this.cornerTaper(x)
         const y = this.platformY(x) - turfH
         if (i === 0) ctx.moveTo(x, y)
         else ctx.lineTo(x, y)
       }
-      for (let i = count - 1; i >= 0; i--) {
-        const x = Math.min(this.width, i * BUCKET_PX)
-        ctx.lineTo(x, this.platformY(x) + 0.6)
+      for (let i = xs.length - 1; i >= 0; i--) {
+        const x = xs[i]
+        ctx.lineTo(x, this.platformY(x) + 0.6 * this.cornerTaper(x))
       }
       ctx.closePath()
       ctx.fillStyle = dark ? 'rgba(18, 38, 22, 0.92)' : 'rgba(34, 72, 38, 0.72)'
@@ -1281,24 +1311,26 @@ export class SeasonalParticleEngine {
 
     if (effect === 'rain') {
       // Calm, level water layer with subtle live ripple displacement along the surface
+      const xs = this.buildEdgeSampleXs()
       ctx.save()
       ctx.beginPath()
-      for (let i = 0; i < count; i++) {
-        const x = Math.min(this.width, i * BUCKET_PX)
+      for (let i = 0; i < xs.length; i++) {
+        const x = xs[i]
+        const idx = Math.max(0, Math.min(count - 1, Math.round(x / BUCKET_PX)))
         const taper = this.cornerTaper(x)
-        const wave = (this.waterDisp[i] || 0) * taper
+        const wave = (this.waterDisp[idx] || 0) * taper
         const y = this.platformY(x) - this.waterLevel * taper + wave
         if (i === 0) ctx.moveTo(x, y)
         else ctx.lineTo(x, y)
       }
-      for (let i = count - 1; i >= 0; i--) {
-        const x = Math.min(this.width, i * BUCKET_PX)
-        ctx.lineTo(x, this.platformY(x) + 0.5)
+      for (let i = xs.length - 1; i >= 0; i--) {
+        const x = xs[i]
+        ctx.lineTo(x, this.platformY(x) + 0.5 * this.cornerTaper(x))
       }
       ctx.closePath()
 
-      const flatY = this.height - PLATFORM_DROP
-      const grad = ctx.createLinearGradient(0, flatY - this.waterLevel - 2, 0, flatY + PLATFORM_DROP)
+      const flatY = this.height - this.platformRadius
+      const grad = ctx.createLinearGradient(0, flatY - this.waterLevel - 2, 0, flatY + this.platformRadius)
       grad.addColorStop(0, dark ? 'rgba(166, 210, 255, 0.42)' : 'rgba(98, 154, 218, 0.38)')
       grad.addColorStop(1, dark ? 'rgba(110, 170, 245, 0.16)' : 'rgba(110, 162, 222, 0.14)')
       ctx.fillStyle = grad
@@ -1306,10 +1338,11 @@ export class SeasonalParticleEngine {
 
       // Delicate shimmering meniscus line along the level water top
       ctx.beginPath()
-      for (let i = 0; i < count; i++) {
-        const x = Math.min(this.width, i * BUCKET_PX)
+      for (let i = 0; i < xs.length; i++) {
+        const x = xs[i]
+        const idx = Math.max(0, Math.min(count - 1, Math.round(x / BUCKET_PX)))
         const taper = this.cornerTaper(x)
-        const wave = (this.waterDisp[i] || 0) * taper
+        const wave = (this.waterDisp[idx] || 0) * taper
         const y = this.platformY(x) - this.waterLevel * taper + wave
         if (i === 0) ctx.moveTo(x, y)
         else ctx.lineTo(x, y)
@@ -1322,23 +1355,25 @@ export class SeasonalParticleEngine {
     }
 
     if (effect === 'snow') {
+      const xs = this.buildEdgeSampleXs()
       ctx.save()
       ctx.beginPath()
-      for (let i = 0; i < count; i++) {
-        const x = Math.min(this.width, i * BUCKET_PX)
-        const y = this.platformY(x) - this.pileHeights[i]
+      for (let i = 0; i < xs.length; i++) {
+        const x = xs[i]
+        const taper = this.cornerTaper(x)
+        const y = this.platformY(x) - this.samplePileAt(x) * (taper > 0 ? 1 : 0)
         if (i === 0) ctx.moveTo(x, y)
         else ctx.lineTo(x, y)
       }
-      for (let i = count - 1; i >= 0; i--) {
-        const x = Math.min(this.width, i * BUCKET_PX)
-        ctx.lineTo(x, this.platformY(x) + 0.5)
+      for (let i = xs.length - 1; i >= 0; i--) {
+        const x = xs[i]
+        ctx.lineTo(x, this.platformY(x) + 0.5 * this.cornerTaper(x))
       }
       ctx.closePath()
 
-      const flatY = this.height - PLATFORM_DROP
+      const flatY = this.height - this.platformRadius
       const maxH = Math.max(4, this.getMaxPileHeight())
-      const grad = ctx.createLinearGradient(0, flatY - maxH - 2, 0, flatY + PLATFORM_DROP)
+      const grad = ctx.createLinearGradient(0, flatY - maxH - 2, 0, flatY + this.platformRadius)
 
       if (dark) {
         grad.addColorStop(0, 'rgba(246, 251, 255, 0.95)')
@@ -1356,9 +1391,10 @@ export class SeasonalParticleEngine {
       if (!dark) {
         // Crisp soft icy rim stroke along the top crest for daylight legibility
         ctx.beginPath()
-        for (let i = 0; i < count; i++) {
-          const x = Math.min(this.width, i * BUCKET_PX)
-          const y = this.platformY(x) - this.pileHeights[i]
+        for (let i = 0; i < xs.length; i++) {
+          const x = xs[i]
+          const taper = this.cornerTaper(x)
+          const y = this.platformY(x) - this.samplePileAt(x) * (taper > 0 ? 1 : 0)
           if (i === 0) ctx.moveTo(x, y)
           else ctx.lineTo(x, y)
         }
@@ -1371,24 +1407,27 @@ export class SeasonalParticleEngine {
     }
 
     // Autumn & Sakura: snow-like bumpy mound filled with crisp organic crushed-leaf/petal mosaic texture
+    const xs = this.buildEdgeSampleXs()
     ctx.save()
     ctx.beginPath()
-    for (let i = 0; i < count; i++) {
-      const x = Math.min(this.width, i * BUCKET_PX)
+    for (let i = 0; i < xs.length; i++) {
+      const x = xs[i]
+      const taper = this.cornerTaper(x)
       const jitter = Math.sin(i * 3.7) * 0.65
-      const y = this.platformY(x) - Math.max(0.2, this.pileHeights[i] + jitter * this.cornerTaper(x))
+      const h = taper > 0 ? Math.max(0.2 * taper, this.samplePileAt(x) + jitter * taper) : 0
+      const y = this.platformY(x) - h
       if (i === 0) ctx.moveTo(x, y)
       else ctx.lineTo(x, y)
     }
-    for (let i = count - 1; i >= 0; i--) {
-      const x = Math.min(this.width, i * BUCKET_PX)
-      ctx.lineTo(x, this.platformY(x) + 0.5)
+    for (let i = xs.length - 1; i >= 0; i--) {
+      const x = xs[i]
+      ctx.lineTo(x, this.platformY(x) + 0.5 * this.cornerTaper(x))
     }
     ctx.closePath()
 
-    const flatY = this.height - PLATFORM_DROP
+    const flatY = this.height - this.platformRadius
     const maxH = Math.max(4, this.getMaxPileHeight())
-    const moundGrad = ctx.createLinearGradient(0, flatY - maxH - 2, 0, flatY + PLATFORM_DROP)
+    const moundGrad = ctx.createLinearGradient(0, flatY - maxH - 2, 0, flatY + this.platformRadius)
     if (effect === 'autumn') {
       moundGrad.addColorStop(0, dark ? 'rgba(196, 86, 36, 0.88)' : 'rgba(198, 90, 36, 0.86)')
       moundGrad.addColorStop(1, dark ? 'rgba(132, 48, 22, 0.86)' : 'rgba(148, 56, 26, 0.84)')

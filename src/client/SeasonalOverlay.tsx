@@ -177,6 +177,7 @@ export function createSeasonalOverlay(store: SeasonalFxStore) {
         dark,
         nightBoost: snap.resolved.nightBoost,
         windFactor: snap.resolved.windFactor,
+        platformRadius: cardMetrics.radius,
       }
 
       if (!engineRef.current) {
@@ -232,6 +233,7 @@ export function createSeasonalOverlay(store: SeasonalFxStore) {
       dark,
       snap.resolved.nightBoost,
       snap.resolved.windFactor,
+      cardMetrics.radius,
     ])
 
     if (!activeEffect || reducedMotion) return null
@@ -241,6 +243,7 @@ export function createSeasonalOverlay(store: SeasonalFxStore) {
         <div
           ref={stageRef}
           className="dsh-sfx-stage"
+          style={{ bottom: `calc(100% - ${cardMetrics.radius}px)` }}
           aria-hidden="true"
           data-seasonal-effect={activeEffect}
           data-seasonal-source={snap.resolved.source}
