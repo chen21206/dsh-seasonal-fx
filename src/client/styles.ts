@@ -5,7 +5,7 @@ const CSS_TEXT = `
   position: absolute;
   left: 0;
   right: 0;
-  bottom: calc(100% - 14px);
+  bottom: calc(100% - 15.5px);
   height: 146px;
   pointer-events: none;
   overflow: hidden;

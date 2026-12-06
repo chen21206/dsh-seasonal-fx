@@ -55,7 +55,7 @@ function SnowFrostBorderCanvas({ dark }: { dark: boolean }) {
       trHaze1.addColorStop(0.68, `rgba(${rgb}, ${dark ? 0.04 : 0.03})`)
       trHaze1.addColorStop(1, `rgba(${rgb}, 0)`)
       ctx.fillStyle = trHaze1
-      ctx.fillRect(w * 0.5, 0, w * 0.5, h)
+      ctx.fillRect(0, 0, w, h)
 
       // Extra wide elliptical soft mist along the upper-right rim (smooth radial falloff in all directions, zero hard seams)
       ctx.save()
@@ -76,7 +76,7 @@ function SnowFrostBorderCanvas({ dark }: { dark: boolean }) {
       blHaze.addColorStop(0.4, `rgba(${rgb}, ${dark ? 0.08 : 0.06})`)
       blHaze.addColorStop(1, `rgba(${rgb}, 0)`)
       ctx.fillStyle = blHaze
-      ctx.fillRect(0, 0, w * 0.35, h)
+      ctx.fillRect(0, 0, w, h)
 
       // 2. Dense ultra-fine foggy frost powder specks (420+ soft micro-grains)
       const drawSpecks = (
@@ -440,7 +440,7 @@ function RainBorderCanvas({ dark }: { dark: boolean }) {
         trGrad.addColorStop(0, dark ? 'rgba(150, 205, 255, 0.13)' : 'rgba(92, 150, 214, 0.11)')
         trGrad.addColorStop(1, 'rgba(150, 205, 255, 0)')
         ctx.fillStyle = trGrad
-        ctx.fillRect(width - rightSpan, 0, rightSpan, Math.min(height, 74))
+        ctx.fillRect(0, 0, width, height)
 
         stepDrops(rightDrops, dt, (idx) => makeRightDrop(idx, RIGHT_COUNT))
         stepDrops(leftDrops, dt, (idx) => makeLeftDrop(idx, LEFT_COUNT))
@@ -525,14 +525,14 @@ function AmbientCornerCanvas({
       trGrad.addColorStop(0.45, `rgba(${palette.glowRgb}, ${dark ? 0.06 : 0.05})`)
       trGrad.addColorStop(1, `rgba(${palette.glowRgb}, 0)`)
       ctx.fillStyle = trGrad
-      ctx.fillRect(w * 0.58, 0, w * 0.42, h)
+      ctx.fillRect(0, 0, w, h)
 
       const blGrad = ctx.createRadialGradient(2, h - 2, 4, 2, h - 2, Math.min(125, w * 0.19))
       blGrad.addColorStop(0, `rgba(${palette.glowRgb}, ${dark ? 0.15 : 0.12})`)
       blGrad.addColorStop(0.45, `rgba(${palette.glowRgb}, ${dark ? 0.04 : 0.03})`)
       blGrad.addColorStop(1, `rgba(${palette.glowRgb}, 0)`)
       ctx.fillStyle = blGrad
-      ctx.fillRect(0, 0, w * 0.32, h)
+      ctx.fillRect(0, 0, w, h)
 
       // 2. Soft out-of-focus bokeh light orbs concentrated gently in both corners
       const drawBokeh = (

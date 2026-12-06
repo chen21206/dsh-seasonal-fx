@@ -93,8 +93,9 @@ const BASE_COUNT: Record<EffectKind, number> = {
 
 const BUCKET_PX = 3
 const MAX_SETTLED_ITEMS = 32
-const PLATFORM_RADIUS = 16
+const PLATFORM_RADIUS = 18
 const PLATFORM_DROP = 14
+const CORNER_INSET = 5
 
 /** Strict global caps so idle accumulation stays subtle and never blocks chat text. */
 const HARD_CAP: Record<EffectKind, number> = {
@@ -386,30 +387,37 @@ export class SeasonalParticleEngine {
     return max
   }
 
+  /**
+   * Curved top-edge Y coordinate of the composer card platform at horizontal position `x`.
+   * Sits flush on the top border and gently follows the upper corner arc without drooping too far.
+   */
   private platformY(x: number): number {
     const flatY = this.height - PLATFORM_DROP
     const r = Math.min(PLATFORM_RADIUS, this.width * 0.15)
     if (x < r) {
-      const dx = r - Math.max(0, x)
+      const dx = r - Math.max(CORNER_INSET, x)
       const curveDrop = r - Math.sqrt(Math.max(0, r * r - dx * dx))
       return flatY + Math.min(PLATFORM_DROP, curveDrop)
     }
     if (x > this.width - r) {
-      const dx = Math.min(this.width, x) - (this.width - r)
+      const dx = Math.min(this.width - CORNER_INSET, x) - (this.width - r)
       const curveDrop = r - Math.sqrt(Math.max(0, r * r - dx * dx))
       return flatY + Math.min(PLATFORM_DROP, curveDrop)
     }
     return flatY
   }
 
+  /** Smoothly tapers accumulation thickness down to 0 before the corner turns vertical. */
   private cornerTaper(x: number): number {
-    const r = Math.min(PLATFORM_RADIUS + 4, this.width * 0.16)
-    if (x < r) {
-      const t = Math.max(0, x / r)
+    const fadeEnd = CORNER_INSET
+    const fadeStart = Math.min(PLATFORM_RADIUS + 4, this.width * 0.16)
+    if (x <= fadeEnd || x >= this.width - fadeEnd) return 0
+    if (x < fadeStart) {
+      const t = (x - fadeEnd) / Math.max(1, fadeStart - fadeEnd)
       return t * t * (3 - 2 * t)
     }
-    if (x > this.width - r) {
-      const t = Math.max(0, (this.width - x) / r)
+    if (x > this.width - fadeStart) {
+      const t = (this.width - fadeEnd - x) / Math.max(1, fadeStart - fadeEnd)
       return t * t * (3 - 2 * t)
     }
     return 1
