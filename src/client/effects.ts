@@ -395,8 +395,8 @@ export class SeasonalParticleEngine {
   }
 
   private getEdgeInset(): number {
-    // Stop cleanly on the upper flat-ish arc (~58% of radius) so it sits strictly outside the border
-    return Math.max(6, this.getEffectiveRadius() * 0.58)
+    // Extend smoothly along the upper corner arc (~22% of radius) so it hugs the curve nicely
+    return Math.max(2, this.getEffectiveRadius() * 0.22)
   }
 
   private buildEdgeSampleXs(): number[] {
@@ -436,10 +436,10 @@ export class SeasonalParticleEngine {
     return flatY
   }
 
-  /** Smoothly tapers accumulation thickness down to 0 before the corner turns vertical. */
+  /** Smoothly tapers accumulation thickness only inside the actual rounded corner arc. */
   private cornerTaper(x: number): number {
     const fadeEnd = this.getEdgeInset()
-    const fadeStart = Math.min(this.getEffectiveRadius() * 1.35, this.width * 0.16)
+    const fadeStart = this.getEffectiveRadius()
     if (x <= fadeEnd || x >= this.width - fadeEnd) return 0
     if (x < fadeStart) {
       const t = (x - fadeEnd) / Math.max(1, fadeStart - fadeEnd)
@@ -1238,7 +1238,7 @@ export class SeasonalParticleEngine {
       }
       for (let i = xs.length - 1; i >= 0; i--) {
         const x = xs[i]
-        ctx.lineTo(x, this.platformY(x))
+        ctx.lineTo(x, this.platformY(x) + 0.5)
       }
       ctx.closePath()
       ctx.fillStyle = dark ? 'rgba(18, 38, 22, 0.92)' : 'rgba(34, 72, 38, 0.72)'
@@ -1325,7 +1325,7 @@ export class SeasonalParticleEngine {
       }
       for (let i = xs.length - 1; i >= 0; i--) {
         const x = xs[i]
-        ctx.lineTo(x, this.platformY(x))
+        ctx.lineTo(x, this.platformY(x) + 0.5)
       }
       ctx.closePath()
 
@@ -1367,7 +1367,7 @@ export class SeasonalParticleEngine {
       }
       for (let i = xs.length - 1; i >= 0; i--) {
         const x = xs[i]
-        ctx.lineTo(x, this.platformY(x))
+        ctx.lineTo(x, this.platformY(x) + 0.5)
       }
       ctx.closePath()
 
@@ -1421,7 +1421,7 @@ export class SeasonalParticleEngine {
     }
     for (let i = xs.length - 1; i >= 0; i--) {
       const x = xs[i]
-      ctx.lineTo(x, this.platformY(x))
+      ctx.lineTo(x, this.platformY(x) + 0.5)
     }
     ctx.closePath()
 
