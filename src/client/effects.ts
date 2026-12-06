@@ -148,7 +148,7 @@ export class SeasonalParticleEngine {
   private idleSeconds = 0
   private elapsed = 0
   private clearing = false
-  private typingCursorRatio = 0.14
+  private typingSeed = 0.37
 
   constructor(options: EffectRenderOptions) {
     this.options = options
@@ -220,114 +220,147 @@ export class SeasonalParticleEngine {
   }
 
   /**
-   * Subtle tactile feedback while typing: feels like light footsteps tapping the composer top edge.
-   * Pops a few delicate particles upward with gravity arc and gradually clears the local pile.
+   * Subtle tactile feedback while typing: triggers 3–4 pseudo-random well-distributed spots
+   * across the composer top edge simultaneously, popping particles upward and clearing the pile
+   * within ~4–5 keypresses.
    */
   triggerTypingStep(): void {
     const { effect } = this.options
-    // Advance a soft "footstep" position gently from left to right across the composer edge
-    this.typingCursorRatio += rand(0.055, 0.11)
-    if (this.typingCursorRatio > 0.9) {
-      this.typingCursorRatio = rand(0.08, 0.2)
-    }
-    const x = this.typingCursorRatio * this.width
     const count = this.pileHeights.length
-    const center = Math.max(0, Math.min(count - 1, Math.round(x / BUCKET_PX)))
+
+    // Pick 3 or 4 distinct horizontal zones using golden-ratio quasi-random offsets (no clumping)
+    const zones: Array<[number, number]> = [
+      [0.07, 0.27],
+      [0.29, 0.49],
+      [0.51, 0.71],
+      [0.73, 0.93],
+    ]
+    // Fisher-Yates shuffle zones
+    for (let i = zones.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1))
+      const tmp = zones[i]
+      zones[i] = zones[j]
+      zones[j] = tmp
+    }
+    const spotCount = Math.random() < 0.5 ? 3 : 4
+    const spots: number[] = []
+    for (let s = 0; s < spotCount; s++) {
+      this.typingSeed = (this.typingSeed + 0.61803398875 + Math.random() * 0.12) % 1
+      const [zMin, zMax] = zones[s]
+      spots.push(zMin + this.typingSeed * (zMax - zMin))
+    }
 
     // Reset idle timer so active typing pauses fresh accumulation
     this.idleSeconds = 0
     this.grassIdleClock = Math.max(0, this.grassIdleClock - 15)
 
     if (effect === 'rain') {
-      const surfaceY = this.platformY(x) - this.waterLevel * this.cornerTaper(x)
-      if (center > 1 && center < this.waterVel.length - 2) {
-        this.waterVel[center] += 18
-        this.waterVel[center - 1] += 9
-        this.waterVel[center + 1] += 9
+      for (const ratio of spots) {
+        const x = ratio * this.width
+        const center = Math.max(0, Math.min(count - 1, Math.round(x / BUCKET_PX)))
+        const surfaceY = this.platformY(x) - this.waterLevel * this.cornerTaper(x)
+        if (center > 1 && center < this.waterVel.length - 2) {
+          this.waterVel[center] += 15
+          this.waterVel[center - 1] += 7
+          this.waterVel[center + 1] += 7
+        }
+        if (this.splashes.length < 36) {
+          this.splashes.push({
+            x,
+            y: surfaceY,
+            radius: 1.3,
+            maxRadius: rand(7, 13),
+            alpha: 0.68,
+            kind: 'ring',
+          })
+        }
+        for (let i = 0; i < 2; i++) {
+          const p = this.spawn(false)
+          p.x = x + rand(-8, 8)
+          p.y = surfaceY - 1
+          p.vx = rand(-28, 28)
+          p.vy = rand(-54, -22)
+          p.size = rand(1.1, 1.75)
+          p.burst = true
+          p.life = 0
+          p.maxLife = rand(0.32, 0.56)
+          this.particles.push(p)
+        }
       }
-      if (this.splashes.length < 34) {
-        this.splashes.push({
-          x,
-          y: surfaceY,
-          radius: 1.4,
-          maxRadius: rand(8, 14),
-          alpha: 0.72,
-          kind: 'ring',
-        })
-      }
-      for (let i = 0; i < 4; i++) {
-        const p = this.spawn(false)
-        p.x = x + rand(-12, 12)
-        p.y = surfaceY - 1
-        p.vx = rand(-32, 32)
-        p.vy = rand(-58, -24)
-        p.size = rand(1.1, 1.8)
-        p.burst = true
-        p.life = 0
-        p.maxLife = rand(0.35, 0.6)
-        this.particles.push(p)
-      }
-      // Clear accumulated water back to baseline within ~4-5 keypresses
       const waterExcess = this.waterLevel - 2.2
       this.waterLevel = waterExcess < 0.25 ? 2.2 : this.waterLevel - Math.max(0.45, waterExcess * 0.4)
       return
     }
 
     if (effect === 'firefly') {
-      // Clear grown grass & sprouts smoothly across the bar within ~4-5 keypresses
       this.grassGrowthStopped = false
       for (const b of this.grassBlades) {
         const excess = b.currentHeight - b.baseHeight
         if (excess > 0.05) {
-          const dist = Math.abs(b.xRatio - this.typingCursorRatio) * this.width
-          const localBoost = dist < 64 ? 0.2 : 0
-          const drop = Math.max(excess * (0.38 + localBoost), 1.4)
+          let nearSpot = false
+          for (const ratio of spots) {
+            if (Math.abs(b.xRatio - ratio) * this.width < 46) {
+              nearSpot = true
+              break
+            }
+          }
+          const drop = Math.max(excess * (nearSpot ? 0.54 : 0.36), 1.4)
           b.currentHeight = excess < 0.6 ? b.baseHeight : Math.max(b.baseHeight, b.currentHeight - drop)
         }
       }
-      for (let i = 0; i < 3; i++) {
+      for (const ratio of spots) {
+        const x = ratio * this.width
         const p = this.spawn(false)
-        p.x = x + rand(-18, 18)
+        p.x = x + rand(-10, 10)
         p.y = this.platformY(x) - rand(4, 10)
-        p.vx = rand(-22, 22)
-        p.vy = rand(-46, -18)
-        p.size = rand(1.4, 2.3)
+        p.vx = rand(-18, 18)
+        p.vy = rand(-42, -18)
+        p.size = rand(1.35, 2.2)
         p.burst = true
         p.life = 0
-        p.maxLife = rand(0.55, 0.95)
+        p.maxLife = rand(0.5, 0.88)
         this.particles.push(p)
       }
       return
     }
 
-    // Snow, Sakura, Autumn: pop a lively spray upward and clear the entire accumulated pile within ~4-5 keypresses
-    const localH = this.samplePileAt(x)
-    const surfaceY = this.platformY(x) - localH
-    const sprayCount = effect === 'snow' ? 7 : 5
-    for (let i = 0; i < sprayCount; i++) {
-      const p = this.spawn(false)
-      p.x = x + rand(-18, 18)
-      p.y = surfaceY - rand(0, 2)
-      p.vx = rand(-38, 38)
-      p.vy = rand(-72, -28)
-      p.burst = true
-      p.life = 0
-      p.maxLife = rand(0.42, 0.78)
-      this.particles.push(p)
+    // Snow, Sakura, Autumn: pop 3–4 simultaneous sprays across the bar and clear within ~4–5 keypresses
+    const sprayPerSpot = effect === 'snow' ? 3 : 2
+    const spotCenters: number[] = []
+    for (const ratio of spots) {
+      const x = ratio * this.width
+      spotCenters.push(Math.max(0, Math.min(count - 1, Math.round(x / BUCKET_PX))))
+      const localH = this.samplePileAt(x)
+      const surfaceY = this.platformY(x) - localH
+      for (let i = 0; i < sprayPerSpot; i++) {
+        const p = this.spawn(false)
+        p.x = x + rand(-12, 12)
+        p.y = surfaceY - rand(0, 2)
+        p.vx = rand(-34, 34)
+        p.vy = rand(-68, -26)
+        p.burst = true
+        p.life = 0
+        p.maxLife = rand(0.4, 0.74)
+        this.particles.push(p)
+      }
     }
 
     for (let idx = 0; idx < count; idx++) {
       const excess = this.pileHeights[idx] - this.baseHeights[idx]
       if (excess > 0.05) {
-        const distBuckets = Math.abs(idx - center)
-        const localBoost = distBuckets < 14 ? (1 - distBuckets / 14) * 0.25 : 0
+        let localBoost = 0
+        for (const c of spotCenters) {
+          const distBuckets = Math.abs(idx - c)
+          if (distBuckets < 12) {
+            localBoost = Math.max(localBoost, (1 - distBuckets / 12) * 0.24)
+          }
+        }
         const drop = Math.max(excess * (0.36 + localBoost), 1.35)
         this.pileHeights[idx] =
           excess < 0.55 ? this.baseHeights[idx] : Math.max(this.baseHeights[idx], this.pileHeights[idx] - drop)
       }
     }
 
-    // Trim excess settled accent leaves/petals down toward the baseline count within ~4-5 keypresses
     const minSettled = effect === 'autumn' ? 8 : 10
     if (this.settled.length > minSettled) {
       const toRemove = Math.max(2, Math.ceil((this.settled.length - minSettled) * 0.45))
