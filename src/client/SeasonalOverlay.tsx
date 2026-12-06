@@ -243,7 +243,7 @@ export function createSeasonalOverlay(store: SeasonalFxStore) {
         <div
           ref={stageRef}
           className="dsh-sfx-stage"
-          style={{ bottom: `calc(100% - ${cardMetrics.radius}px)` }}
+          style={{ bottom: `calc(100% - ${Math.max(0, cardMetrics.radius - 1)}px)` }}
           aria-hidden="true"
           data-seasonal-effect={activeEffect}
           data-seasonal-source={snap.resolved.source}

@@ -395,8 +395,8 @@ export class SeasonalParticleEngine {
   }
 
   private getEdgeInset(): number {
-    // Stop cleanly along the upper corner arc (~42% of radius) so effects never droop onto side walls
-    return Math.max(4, this.getEffectiveRadius() * 0.42)
+    // Stop cleanly on the upper flat-ish arc (~58% of radius) so it sits strictly outside the border
+    return Math.max(6, this.getEffectiveRadius() * 0.58)
   }
 
   private buildEdgeSampleXs(): number[] {
@@ -1238,7 +1238,7 @@ export class SeasonalParticleEngine {
       }
       for (let i = xs.length - 1; i >= 0; i--) {
         const x = xs[i]
-        ctx.lineTo(x, this.platformY(x) + 0.6 * this.cornerTaper(x))
+        ctx.lineTo(x, this.platformY(x) * this.cornerTaper(x))
       }
       ctx.closePath()
       ctx.fillStyle = dark ? 'rgba(18, 38, 22, 0.92)' : 'rgba(34, 72, 38, 0.72)'
@@ -1253,7 +1253,7 @@ export class SeasonalParticleEngine {
       for (const b of this.grassBlades) {
         if (b.layer !== pass || b.currentHeight < 0.35) continue
         const x = b.xRatio * this.width
-        const baseY = this.platformY(x) + 0.6
+        const baseY = this.platformY(x)
         const bladeH = b.currentHeight
         const growthFrac = (bladeH - b.baseHeight) / Math.max(1, b.maxHeight - b.baseHeight)
         const swayAmp = (0.7 + growthFrac * 1.9) * (pass === 0 ? 0.55 : pass === 1 ? 0.85 : 1.15)
@@ -1325,7 +1325,7 @@ export class SeasonalParticleEngine {
       }
       for (let i = xs.length - 1; i >= 0; i--) {
         const x = xs[i]
-        ctx.lineTo(x, this.platformY(x) + 0.5 * this.cornerTaper(x))
+        ctx.lineTo(x, this.platformY(x) * this.cornerTaper(x))
       }
       ctx.closePath()
 
@@ -1367,7 +1367,7 @@ export class SeasonalParticleEngine {
       }
       for (let i = xs.length - 1; i >= 0; i--) {
         const x = xs[i]
-        ctx.lineTo(x, this.platformY(x) + 0.5 * this.cornerTaper(x))
+        ctx.lineTo(x, this.platformY(x) * this.cornerTaper(x))
       }
       ctx.closePath()
 
@@ -1421,7 +1421,7 @@ export class SeasonalParticleEngine {
     }
     for (let i = xs.length - 1; i >= 0; i--) {
       const x = xs[i]
-      ctx.lineTo(x, this.platformY(x) + 0.5 * this.cornerTaper(x))
+      ctx.lineTo(x, this.platformY(x) * this.cornerTaper(x))
     }
     ctx.closePath()
 
