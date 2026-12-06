@@ -234,15 +234,16 @@ export class SeasonalParticleEngine {
     const count = this.pileHeights.length
     const center = Math.max(0, Math.min(count - 1, Math.round(x / BUCKET_PX)))
 
-    // Reset idle timer slightly so active typing slows fresh accumulation
-    this.idleSeconds = Math.max(0, this.idleSeconds - 4)
+    // Reset idle timer so active typing pauses fresh accumulation
+    this.idleSeconds = 0
+    this.grassIdleClock = Math.max(0, this.grassIdleClock - 15)
 
     if (effect === 'rain') {
       const surfaceY = this.platformY(x) - this.waterLevel * this.cornerTaper(x)
       if (center > 1 && center < this.waterVel.length - 2) {
-        this.waterVel[center] += 16
-        this.waterVel[center - 1] += 8
-        this.waterVel[center + 1] += 8
+        this.waterVel[center] += 18
+        this.waterVel[center - 1] += 9
+        this.waterVel[center + 1] += 9
       }
       if (this.splashes.length < 34) {
         this.splashes.push({
@@ -254,40 +255,42 @@ export class SeasonalParticleEngine {
           kind: 'ring',
         })
       }
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < 4; i++) {
         const p = this.spawn(false)
-        p.x = x + rand(-8, 8)
+        p.x = x + rand(-12, 12)
         p.y = surfaceY - 1
-        p.vx = rand(-28, 28)
-        p.vy = rand(-55, -24)
+        p.vx = rand(-32, 32)
+        p.vy = rand(-58, -24)
         p.size = rand(1.1, 1.8)
         p.burst = true
         p.life = 0
         p.maxLife = rand(0.35, 0.6)
         this.particles.push(p)
       }
-      this.waterLevel = Math.max(2.2, this.waterLevel - 0.18)
+      // Clear accumulated water back to baseline within ~4-5 keypresses
+      const waterExcess = this.waterLevel - 2.2
+      this.waterLevel = waterExcess < 0.25 ? 2.2 : this.waterLevel - Math.max(0.45, waterExcess * 0.4)
       return
     }
 
     if (effect === 'firefly') {
-      // Gently rustle nearby grass blades and pop 1-2 soft sparks upward
+      // Clear grown grass & sprouts smoothly across the bar within ~4-5 keypresses
+      this.grassGrowthStopped = false
       for (const b of this.grassBlades) {
-        const dist = Math.abs(b.xRatio - this.typingCursorRatio) * this.width
-        if (dist < 38) {
-          const factor = 1 - dist / 38
-          b.currentHeight = Math.max(
-            b.baseHeight,
-            b.currentHeight - (b.currentHeight - b.baseHeight) * 0.22 * factor,
-          )
+        const excess = b.currentHeight - b.baseHeight
+        if (excess > 0.05) {
+          const dist = Math.abs(b.xRatio - this.typingCursorRatio) * this.width
+          const localBoost = dist < 64 ? 0.2 : 0
+          const drop = Math.max(excess * (0.38 + localBoost), 1.4)
+          b.currentHeight = excess < 0.6 ? b.baseHeight : Math.max(b.baseHeight, b.currentHeight - drop)
         }
       }
-      for (let i = 0; i < 2; i++) {
+      for (let i = 0; i < 3; i++) {
         const p = this.spawn(false)
-        p.x = x + rand(-14, 14)
+        p.x = x + rand(-18, 18)
         p.y = this.platformY(x) - rand(4, 10)
-        p.vx = rand(-18, 18)
-        p.vy = rand(-42, -18)
+        p.vx = rand(-22, 22)
+        p.vy = rand(-46, -18)
         p.size = rand(1.4, 2.3)
         p.burst = true
         p.life = 0
@@ -297,42 +300,38 @@ export class SeasonalParticleEngine {
       return
     }
 
-    // Snow, Sakura, Autumn: pop a small spray upward and gradually clear the local mound
+    // Snow, Sakura, Autumn: pop a lively spray upward and clear the entire accumulated pile within ~4-5 keypresses
     const localH = this.samplePileAt(x)
     const surfaceY = this.platformY(x) - localH
-    const sprayCount = effect === 'snow' ? 6 : 4
+    const sprayCount = effect === 'snow' ? 7 : 5
     for (let i = 0; i < sprayCount; i++) {
       const p = this.spawn(false)
-      p.x = x + rand(-12, 12)
+      p.x = x + rand(-18, 18)
       p.y = surfaceY - rand(0, 2)
-      p.vx = rand(-34, 34)
-      p.vy = rand(-68, -26)
+      p.vx = rand(-38, 38)
+      p.vy = rand(-72, -28)
       p.burst = true
       p.life = 0
       p.maxLife = rand(0.42, 0.78)
       this.particles.push(p)
     }
 
-    // Gradually carve down the accumulated pile around the tapped spot back toward the thin base
-    for (let offset = -7; offset <= 7; offset++) {
-      const idx = center + offset
-      if (idx < 0 || idx >= count) continue
-      const falloff = 1 - Math.abs(offset) / 8
+    for (let idx = 0; idx < count; idx++) {
       const excess = this.pileHeights[idx] - this.baseHeights[idx]
       if (excess > 0.05) {
-        this.pileHeights[idx] -= excess * (0.28 * falloff)
+        const distBuckets = Math.abs(idx - center)
+        const localBoost = distBuckets < 14 ? (1 - distBuckets / 14) * 0.25 : 0
+        const drop = Math.max(excess * (0.36 + localBoost), 1.35)
+        this.pileHeights[idx] =
+          excess < 0.55 ? this.baseHeights[idx] : Math.max(this.baseHeights[idx], this.pileHeights[idx] - drop)
       }
     }
 
-    // Remove 1-2 resting accent leaves/petals right at the tapped zone
-    if (this.settled.length > 6) {
-      let removed = 0
-      for (let i = this.settled.length - 1; i >= 0 && removed < 2; i--) {
-        if (Math.abs(this.settled[i].xRatio - this.typingCursorRatio) * this.width < 28) {
-          this.settled.splice(i, 1)
-          removed++
-        }
-      }
+    // Trim excess settled accent leaves/petals down toward the baseline count within ~4-5 keypresses
+    const minSettled = effect === 'autumn' ? 8 : 10
+    if (this.settled.length > minSettled) {
+      const toRemove = Math.max(2, Math.ceil((this.settled.length - minSettled) * 0.45))
+      this.settled.splice(this.settled.length - toRemove, toRemove)
     }
   }
 

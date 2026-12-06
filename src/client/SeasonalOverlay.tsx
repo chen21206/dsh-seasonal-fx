@@ -84,15 +84,30 @@ export function createSeasonalOverlay(store: SeasonalFxStore) {
       if (!composerRoot) return
 
       let lastTypePopAt = 0
-      const onInput = () => {
+      const triggerStep = () => {
         const now = performance.now()
-        if (now - lastTypePopAt < 90) return
+        if (now - lastTypePopAt < 75) return
         lastTypePopAt = now
         engineRef.current?.triggerTypingStep()
+      }
+      const onInput = () => {
+        triggerStep()
       }
       const onKeyDown = (e: KeyboardEvent) => {
         if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
           engineRef.current?.resetAccumulation(true)
+          return
+        }
+        // Any non-modifier key (including Backspace, Delete, arrows, space, letters) triggers a step
+        if (
+          e.key !== 'Shift' &&
+          e.key !== 'Control' &&
+          e.key !== 'Alt' &&
+          e.key !== 'Meta' &&
+          e.key !== 'CapsLock' &&
+          e.key !== 'Escape'
+        ) {
+          triggerStep()
         }
       }
       const onClick = (e: MouseEvent) => {
