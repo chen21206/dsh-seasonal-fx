@@ -1,0 +1,1552 @@
+import type { DensityLevel, EffectKind, GrowthSpeed } from './types'
+
+export interface EffectRenderOptions {
+  effect: EffectKind
+  density: DensityLevel
+  growthSpeed: GrowthSpeed
+  leafScale: number
+  dark: boolean
+  nightBoost: boolean
+  windFactor: number
+}
+
+interface Particle {
+  x: number
+  y: number
+  vx: number
+  vy: number
+  size: number
+  alpha: number
+  phase: number
+  speed: number
+  rotation: number
+  spin: number
+  tilt: number
+  tiltSpeed: number
+  color: string
+  life: number
+  maxLife: number
+  leafVariant: number
+  burst?: boolean
+  fading?: boolean
+}
+
+interface Splash {
+  x: number
+  y: number
+  radius: number
+  maxRadius: number
+  alpha: number
+  kind: 'ring' | 'melt'
+}
+
+interface SettledItem {
+  xRatio: number
+  yOffset: number
+  size: number
+  rotation: number
+  scaleX: number
+  scaleY: number
+  color: string
+  alpha: number
+  layer: 0 | 1 | 2 // 0 = dark AO base, 1 = mid-tone body, 2 = bright silhouette breaker
+  leafVariant: number // 0 = maple, 1 = pointed, 2 = ginkgo
+}
+
+interface GrassBlade {
+  xRatio: number
+  layer: 0 | 1 | 2 // 0 = deep dense back, 1 = mid forest, 2 = foreground highlight
+  isSprout: boolean // true = new young grass sprouting from 0 while idle
+  baseHeight: number
+  currentHeight: number
+  maxHeight: number
+  growthRate: number
+  growthDelay: number
+  lean: number
+  curve: number
+  width: number
+  phase: number
+  swaySpeed: number
+  tone: number
+}
+
+const DENSITY_MULTIPLIER: Record<DensityLevel, number> = {
+  low: 0.55,
+  medium: 1,
+  high: 1.55,
+}
+
+const GROWTH_SPEED_MULTIPLIER: Record<GrowthSpeed, number> = {
+  off: 0,
+  slow: 0.45,
+  normal: 1,
+  fast: 6.5,
+}
+
+const BASE_COUNT: Record<EffectKind, number> = {
+  snow: 36,
+  rain: 46,
+  sakura: 24,
+  firefly: 20,
+  autumn: 22,
+}
+
+const BUCKET_PX = 3
+const MAX_SETTLED_ITEMS = 32
+const PLATFORM_RADIUS = 16
+const PLATFORM_DROP = 14
+
+/** Strict global caps so idle accumulation stays subtle and never blocks chat text. */
+const HARD_CAP: Record<EffectKind, number> = {
+  snow: 8.5,
+  rain: 4.2,
+  sakura: 12.0,
+  autumn: 13.0,
+  firefly: 14.0,
+}
+
+function rand(min: number, max: number): number {
+  return min + Math.random() * (max - min)
+}
+
+function pick<T>(arr: readonly T[]): T {
+  return arr[Math.floor(Math.random() * arr.length)]
+}
+
+const SAKURA_COLORS_DARK = ['#ffd1e3', '#ffb7d2', '#ffe4ef', '#f39bbf', '#e787af'] as const
+const SAKURA_COLORS_LIGHT = ['#f48fb1', '#f06292', '#f8bbd0', '#ec6d9a', '#e377a2'] as const
+
+// Warm luminous 3-tier autumn palette (no murky near-black browns)
+const AUTUMN_AO_DARK = ['#9c3c1e', '#ad4b22', '#8f3a1e', '#b55c24'] as const
+const AUTUMN_MID_DARK = ['#c95322', '#d96b27', '#c44928', '#df8326', '#b84c20'] as const
+const AUTUMN_TOP_DARK = ['#f2a43d', '#ff8243', '#f7c852', '#ec673b', '#ffd573'] as const
+
+const AUTUMN_AO_LIGHT = ['#a84220', '#b85426', '#9a3d1f', '#bd6428'] as const
+const AUTUMN_MID_LIGHT = ['#cc5622', '#db7028', '#c24628', '#dc8524', '#bd4c22'] as const
+const AUTUMN_TOP_LIGHT = ['#eb882a', '#e0582e', '#e8ac2c', '#d6552c', '#ef9a34'] as const
+
+const FIREFLY_COLORS_NIGHT = ['#e8ff7a', '#fff3a1', '#b7ff8f', '#ffe066'] as const
+const FIREFLY_COLORS_DAY = ['#e59b1a', '#f2b724', '#9ec928'] as const
+
+export class SeasonalParticleEngine {
+  private particles: Particle[] = []
+  private splashes: Splash[] = []
+  private settled: SettledItem[] = []
+  private grassBlades: GrassBlade[] = []
+  private grassStopRatio = 0.38 // randomly chosen in 0.30..0.45
+  private grassGrowthStopped = false
+  private grassIdleClock = 0
+  private baseHeights = new Float32Array(0)
+  private maxDriftHeights = new Float32Array(0)
+  private pileHeights = new Float32Array(0)
+  private waterDisp = new Float32Array(0)
+  private waterVel = new Float32Array(0)
+  private waterLevel = 2.2
+  private width = 640
+  private height = 146
+  private options: EffectRenderOptions
+  private idleSeconds = 0
+  private elapsed = 0
+  private clearing = false
+  private typingCursorRatio = 0.14
+
+  constructor(options: EffectRenderOptions) {
+    this.options = options
+    this.initAccumulation()
+    this.rebuild()
+  }
+
+  resize(width: number, height: number): void {
+    const prevW = this.width
+    this.width = Math.max(120, width)
+    this.height = Math.max(60, height)
+    if (Math.abs(this.width - prevW) > 24 || this.pileHeights.length === 0) {
+      this.resampleAccumulation()
+      this.syncCount()
+    }
+  }
+
+  setOptions(next: EffectRenderOptions): void {
+    const effectChanged = next.effect !== this.options.effect
+    const themeChanged = next.dark !== this.options.dark || next.nightBoost !== this.options.nightBoost
+    this.options = next
+    if (effectChanged) {
+      this.splashes = []
+      this.resetAccumulation(false)
+      this.rebuild()
+      return
+    }
+    if (themeChanged) {
+      for (const p of this.particles) {
+        p.color = this.pickColor(next.effect)
+      }
+      for (const item of this.settled) {
+        item.color =
+          next.effect === 'autumn'
+            ? this.pickAutumnLayerColor(item.layer)
+            : this.pickColor(next.effect)
+      }
+    }
+    this.syncCount()
+  }
+
+  resetAccumulation(withBurst = false): void {
+    this.idleSeconds = 0
+    this.grassIdleClock = 0
+    this.grassGrowthStopped = false
+    if (!withBurst) {
+      this.clearing = false
+      this.initAccumulation()
+      return
+    }
+
+    const { effect } = this.options
+    if (effect === 'snow' || effect === 'sakura' || effect === 'autumn') {
+      const burstCount = Math.min(16, Math.max(6, Math.round(this.getMaxPileHeight() * 1.1)))
+      for (let i = 0; i < burstCount; i++) {
+        const x = rand(24, this.width - 24)
+        const p = this.spawn(false)
+        p.x = x
+        p.y = this.platformY(x) - this.samplePileAt(x) - rand(1, 4)
+        p.vx = rand(-50, 60)
+        p.vy = rand(-70, -24)
+        p.burst = true
+        p.life = 0
+        p.maxLife = rand(0.7, 1.25)
+        this.particles.push(p)
+      }
+    }
+    this.clearing = true
+  }
+
+  /**
+   * Subtle tactile feedback while typing: feels like light footsteps tapping the composer top edge.
+   * Pops a few delicate particles upward with gravity arc and gradually clears the local pile.
+   */
+  triggerTypingStep(): void {
+    const { effect } = this.options
+    // Advance a soft "footstep" position gently from left to right across the composer edge
+    this.typingCursorRatio += rand(0.055, 0.11)
+    if (this.typingCursorRatio > 0.9) {
+      this.typingCursorRatio = rand(0.08, 0.2)
+    }
+    const x = this.typingCursorRatio * this.width
+    const count = this.pileHeights.length
+    const center = Math.max(0, Math.min(count - 1, Math.round(x / BUCKET_PX)))
+
+    // Reset idle timer slightly so active typing slows fresh accumulation
+    this.idleSeconds = Math.max(0, this.idleSeconds - 4)
+
+    if (effect === 'rain') {
+      const surfaceY = this.platformY(x) - this.waterLevel * this.cornerTaper(x)
+      if (center > 1 && center < this.waterVel.length - 2) {
+        this.waterVel[center] += 16
+        this.waterVel[center - 1] += 8
+        this.waterVel[center + 1] += 8
+      }
+      if (this.splashes.length < 34) {
+        this.splashes.push({
+          x,
+          y: surfaceY,
+          radius: 1.4,
+          maxRadius: rand(8, 14),
+          alpha: 0.72,
+          kind: 'ring',
+        })
+      }
+      for (let i = 0; i < 3; i++) {
+        const p = this.spawn(false)
+        p.x = x + rand(-8, 8)
+        p.y = surfaceY - 1
+        p.vx = rand(-28, 28)
+        p.vy = rand(-55, -24)
+        p.size = rand(1.1, 1.8)
+        p.burst = true
+        p.life = 0
+        p.maxLife = rand(0.35, 0.6)
+        this.particles.push(p)
+      }
+      this.waterLevel = Math.max(2.2, this.waterLevel - 0.18)
+      return
+    }
+
+    if (effect === 'firefly') {
+      // Gently rustle nearby grass blades and pop 1-2 soft sparks upward
+      for (const b of this.grassBlades) {
+        const dist = Math.abs(b.xRatio - this.typingCursorRatio) * this.width
+        if (dist < 38) {
+          const factor = 1 - dist / 38
+          b.currentHeight = Math.max(
+            b.baseHeight,
+            b.currentHeight - (b.currentHeight - b.baseHeight) * 0.22 * factor,
+          )
+        }
+      }
+      for (let i = 0; i < 2; i++) {
+        const p = this.spawn(false)
+        p.x = x + rand(-14, 14)
+        p.y = this.platformY(x) - rand(4, 10)
+        p.vx = rand(-18, 18)
+        p.vy = rand(-42, -18)
+        p.size = rand(1.4, 2.3)
+        p.burst = true
+        p.life = 0
+        p.maxLife = rand(0.55, 0.95)
+        this.particles.push(p)
+      }
+      return
+    }
+
+    // Snow, Sakura, Autumn: pop a small spray upward and gradually clear the local mound
+    const localH = this.samplePileAt(x)
+    const surfaceY = this.platformY(x) - localH
+    const sprayCount = effect === 'snow' ? 6 : 4
+    for (let i = 0; i < sprayCount; i++) {
+      const p = this.spawn(false)
+      p.x = x + rand(-12, 12)
+      p.y = surfaceY - rand(0, 2)
+      p.vx = rand(-34, 34)
+      p.vy = rand(-68, -26)
+      p.burst = true
+      p.life = 0
+      p.maxLife = rand(0.42, 0.78)
+      this.particles.push(p)
+    }
+
+    // Gradually carve down the accumulated pile around the tapped spot back toward the thin base
+    for (let offset = -7; offset <= 7; offset++) {
+      const idx = center + offset
+      if (idx < 0 || idx >= count) continue
+      const falloff = 1 - Math.abs(offset) / 8
+      const excess = this.pileHeights[idx] - this.baseHeights[idx]
+      if (excess > 0.05) {
+        this.pileHeights[idx] -= excess * (0.28 * falloff)
+      }
+    }
+
+    // Remove 1-2 resting accent leaves/petals right at the tapped zone
+    if (this.settled.length > 6) {
+      let removed = 0
+      for (let i = this.settled.length - 1; i >= 0 && removed < 2; i--) {
+        if (Math.abs(this.settled[i].xRatio - this.typingCursorRatio) * this.width < 28) {
+          this.settled.splice(i, 1)
+          removed++
+        }
+      }
+    }
+  }
+
+  getMaxPileHeight(): number {
+    if (this.options.effect === 'firefly') {
+      let maxH = 0
+      for (const b of this.grassBlades) {
+        if (b.currentHeight > maxH) maxH = b.currentHeight
+      }
+      return maxH
+    }
+    if (this.options.effect === 'rain') {
+      return this.waterLevel
+    }
+    let max = 0
+    for (let i = 0; i < this.pileHeights.length; i++) {
+      if (this.pileHeights[i] > max) max = this.pileHeights[i]
+    }
+    return max
+  }
+
+  private platformY(x: number): number {
+    const flatY = this.height - PLATFORM_DROP
+    const r = Math.min(PLATFORM_RADIUS, this.width * 0.15)
+    if (x < r) {
+      const dx = r - Math.max(0, x)
+      const curveDrop = r - Math.sqrt(Math.max(0, r * r - dx * dx))
+      return flatY + Math.min(PLATFORM_DROP, curveDrop)
+    }
+    if (x > this.width - r) {
+      const dx = Math.min(this.width, x) - (this.width - r)
+      const curveDrop = r - Math.sqrt(Math.max(0, r * r - dx * dx))
+      return flatY + Math.min(PLATFORM_DROP, curveDrop)
+    }
+    return flatY
+  }
+
+  private cornerTaper(x: number): number {
+    const r = Math.min(PLATFORM_RADIUS + 4, this.width * 0.16)
+    if (x < r) {
+      const t = Math.max(0, x / r)
+      return t * t * (3 - 2 * t)
+    }
+    if (x > this.width - r) {
+      const t = Math.max(0, (this.width - x) / r)
+      return t * t * (3 - 2 * t)
+    }
+    return 1
+  }
+
+  private pickAutumnLayerColor(layer: 0 | 1 | 2): string {
+    const { dark } = this.options
+    if (layer === 0) return pick(dark ? AUTUMN_AO_DARK : AUTUMN_AO_LIGHT)
+    if (layer === 1) return pick(dark ? AUTUMN_MID_DARK : AUTUMN_MID_LIGHT)
+    return pick(dark ? AUTUMN_TOP_DARK : AUTUMN_TOP_LIGHT)
+  }
+
+  private createSettledItem(
+    effect: 'sakura' | 'autumn',
+    xRatio: number,
+    yOffset: number,
+    layer: 0 | 1 | 2,
+    size?: number,
+    rotation?: number,
+    color?: string,
+    leafVariant?: number,
+  ): SettledItem {
+    const variantRoll = Math.random()
+    const defaultSize =
+      effect === 'sakura'
+        ? rand(4.8, 7.8)
+        : layer === 0
+          ? rand(7.4, 9.8)
+          : layer === 1
+            ? rand(6.8, 9.6)
+            : rand(7.0, 10.4)
+
+    return {
+      xRatio: Math.max(0.025, Math.min(0.975, xRatio)),
+      yOffset: Math.min(HARD_CAP[effect], yOffset),
+      size: size ?? defaultSize,
+      rotation: rotation ?? rand(-Math.PI, Math.PI),
+      scaleX: effect === 'sakura' ? rand(0.84, 1.06) : rand(0.86, 1.08),
+      scaleY: effect === 'sakura' ? rand(0.76, 1.0) : rand(0.78, 1.0),
+      color: color ?? (effect === 'autumn' ? this.pickAutumnLayerColor(layer) : this.pickColor(effect)),
+      alpha: layer === 0 ? rand(0.84, 0.94) : layer === 1 ? rand(0.88, 0.96) : rand(0.92, 1),
+      layer,
+      leafVariant: leafVariant ?? (variantRoll < 0.5 ? 0 : variantRoll < 0.8 ? 1 : 2),
+    }
+  }
+
+  private initGrass(): void {
+    this.grassBlades = []
+    this.grassIdleClock = 0
+    this.grassGrowthStopped = false
+    // Stop global growth once 30%–45% of blades reach their cap
+    this.grassStopRatio = rand(0.3, 0.45)
+
+    // Dense 3-layer grass bed: back (dark/dense), mid (rich forest), front (accent tips)
+    const layers: Array<{
+      layer: 0 | 1 | 2
+      spacingPx: number
+      baseMin: number
+      baseMax: number
+      maxMin: number
+      maxMax: number
+      widthMin: number
+      widthMax: number
+    }> = [
+      { layer: 0, spacingPx: 3.1, baseMin: 2.6, baseMax: 5.0, maxMin: 7.2, maxMax: 11.4, widthMin: 1.4, widthMax: 2.3 },
+      { layer: 1, spacingPx: 4.4, baseMin: 3.2, baseMax: 6.2, maxMin: 9.0, maxMax: 13.6, widthMin: 1.15, widthMax: 1.8 },
+      { layer: 2, spacingPx: 7.5, baseMin: 3.6, baseMax: 6.8, maxMin: 10.2, maxMax: HARD_CAP.firefly, widthMin: 0.95, widthMax: 1.45 },
+    ]
+
+    for (const cfg of layers) {
+      const count = Math.max(40, Math.round(this.width / cfg.spacingPx))
+      for (let i = 0; i < count; i++) {
+        const xRatio = (i + rand(0.08, 0.92)) / count
+        const x = xRatio * this.width
+        const taper = this.cornerTaper(x)
+        if (taper < 0.12) continue
+        const baseH = rand(cfg.baseMin, cfg.baseMax) * taper
+        const maxH = Math.max(baseH + 1.2, rand(cfg.maxMin, cfg.maxMax) * taper)
+        this.grassBlades.push({
+          xRatio,
+          layer: cfg.layer,
+          isSprout: false,
+          baseHeight: baseH,
+          currentHeight: baseH,
+          maxHeight: maxH,
+          growthRate: rand(0.06, 0.24),
+          growthDelay: rand(0, 12),
+          lean: rand(-4.8, 4.8),
+          curve: rand(-2.8, 2.8),
+          width: rand(cfg.widthMin, cfg.widthMax),
+          phase: rand(0, Math.PI * 2),
+          swaySpeed: rand(1.0, 2.2),
+          tone: Math.random(),
+        })
+      }
+    }
+
+    // Add young tender sprouts (start at height 0, emerge gradually while idle)
+    const sproutCount = Math.max(32, Math.round(this.width / 11))
+    for (let i = 0; i < sproutCount; i++) {
+      const xRatio = (i + rand(0.1, 0.9)) / sproutCount
+      const x = xRatio * this.width
+      const taper = this.cornerTaper(x)
+      if (taper < 0.16) continue
+      this.grassBlades.push({
+        xRatio,
+        layer: 2,
+        isSprout: true,
+        baseHeight: 0,
+        currentHeight: 0,
+        maxHeight: rand(6.5, HARD_CAP.firefly - 0.5) * taper,
+        growthRate: rand(0.1, 0.3),
+        growthDelay: rand(1.5, 22),
+        lean: rand(-3.6, 3.6),
+        curve: rand(-2.2, 2.2),
+        width: rand(0.95, 1.4),
+        phase: rand(0, Math.PI * 2),
+        swaySpeed: rand(1.2, 2.4),
+        tone: rand(0.55, 1.0),
+      })
+    }
+  }
+
+  private initAccumulation(): void {
+    const count = Math.max(16, Math.ceil(this.width / BUCKET_PX) + 1)
+    this.baseHeights = new Float32Array(count)
+    this.maxDriftHeights = new Float32Array(count)
+    this.pileHeights = new Float32Array(count)
+    this.waterDisp = new Float32Array(count)
+    this.waterVel = new Float32Array(count)
+    this.waterLevel = 2.2
+    this.settled = []
+
+    const effect = this.options.effect
+    const cap = HARD_CAP[effect]
+    const baseThickness =
+      effect === 'snow'
+        ? 1.9
+        : effect === 'sakura' || effect === 'autumn'
+          ? 2.2
+          : effect === 'rain'
+            ? 1.4
+            : 2.0
+
+    for (let i = 0; i < count; i++) {
+      const x = Math.min(this.width, i * BUCKET_PX)
+      const t = i / (count - 1)
+      const taper = this.cornerTaper(x)
+      const fineGrain = rand(-0.45, 0.65) + Math.sin(i * 2.1 + 0.4) * 0.35
+      const baseWave =
+        Math.sin(t * Math.PI * 7.2 + 0.6) * 0.38 +
+        Math.sin(t * Math.PI * 16.3 + 1.9) * 0.26 +
+        0.45
+      const h = Math.max(0.25, (baseThickness + baseWave * 0.7 + fineGrain) * taper)
+      this.baseHeights[i] = h
+      this.pileHeights[i] = h
+
+      const driftWave =
+        Math.sin(t * Math.PI * 4.1 + 0.8) * 1.6 +
+        Math.sin(t * Math.PI * 9.8 + 2.1) * 0.95 +
+        rand(-0.55, 0.65)
+      const localCap = Math.min(cap, Math.max(h + 1.2, (cap - 1.6 + driftWave) * taper))
+      this.maxDriftHeights[i] = localCap
+    }
+
+    if (effect === 'firefly') {
+      this.initGrass()
+      return
+    }
+
+    if (effect === 'autumn' || effect === 'sakura') {
+      // Sparse surface accents only (main pile volume is rendered by the snow-like bumpy heightfield)
+      const initialCount = effect === 'autumn' ? 10 : 12
+      for (let i = 0; i < initialCount; i++) {
+        const xRatio = Math.max(0.05, Math.min(0.95, (i + rand(0.2, 0.8)) / initialCount))
+        const x = xRatio * this.width
+        const taper = this.cornerTaper(x)
+        if (taper < 0.25) continue
+        const pileH = this.samplePileAt(x)
+        const item = this.createSettledItem(effect, xRatio, Math.max(1.2, pileH * 0.9), 2)
+        item.rotation = rand(-0.65, 0.65)
+        item.scaleY = rand(0.42, 0.72)
+        item.scaleX = rand(0.9, 1.12)
+        this.settled.push(item)
+      }
+    }
+  }
+
+  private resampleAccumulation(): void {
+    const oldPile = this.pileHeights
+    const oldLen = oldPile.length
+    const prevIdle = this.idleSeconds
+    const prevSettled = this.settled
+    this.initAccumulation()
+    this.idleSeconds = prevIdle
+    if (prevSettled.length > 0) {
+      this.settled = prevSettled
+    }
+    if (oldLen < 2) return
+    const newLen = this.pileHeights.length
+    for (let i = 0; i < newLen; i++) {
+      const ratio = i / (newLen - 1)
+      const oldIdx = Math.min(oldLen - 1, Math.round(ratio * (oldLen - 1)))
+      this.pileHeights[i] = Math.max(
+        this.baseHeights[i],
+        Math.min(this.maxDriftHeights[i], oldPile[oldIdx]),
+      )
+    }
+  }
+
+  private samplePileAt(x: number): number {
+    if (this.pileHeights.length === 0) return 0
+    const idx = Math.max(
+      0,
+      Math.min(this.pileHeights.length - 1, Math.round(x / BUCKET_PX)),
+    )
+    return this.pileHeights[idx]
+  }
+
+  private depositAt(x: number, amount: number, particle?: Particle): boolean {
+    const speedMult = GROWTH_SPEED_MULTIPLIER[this.options.growthSpeed]
+    if (this.clearing || speedMult <= 0 || this.pileHeights.length === 0) return false
+    const count = this.pileHeights.length
+    const center = Math.max(0, Math.min(count - 1, Math.round(x / BUCKET_PX)))
+
+    const idleBoost = 1 + Math.min(1.4, this.idleSeconds / 55)
+    const weights = [0.2, 0.52, 1, 0.52, 0.2]
+
+    for (let offset = -2; offset <= 2; offset++) {
+      const idx = center + offset
+      if (idx < 0 || idx >= count) continue
+      const bx = Math.min(this.width, idx * BUCKET_PX)
+      const taper = this.cornerTaper(bx)
+      const added = amount * speedMult * weights[offset + 2] * idleBoost * taper
+      this.pileHeights[idx] = Math.min(this.maxDriftHeights[idx], this.pileHeights[idx] + added)
+    }
+
+    for (let pass = -2; pass <= 2; pass++) {
+      const idx = center + pass
+      if (idx <= 1 || idx >= count - 2) continue
+      const smoothed =
+        this.pileHeights[idx - 1] * 0.2 +
+        this.pileHeights[idx] * 0.6 +
+        this.pileHeights[idx + 1] * 0.2
+      this.pileHeights[idx] = Math.min(this.maxDriftHeights[idx], smoothed)
+    }
+
+    if (particle && (this.options.effect === 'sakura' || this.options.effect === 'autumn')) {
+      const cap = HARD_CAP[this.options.effect]
+      const pileH = this.pileHeights[center]
+      // Most falling leaves merge into the bumpy snow-like leaf mound; only ~22% keep full leaf silhouette on top
+      if (pileH < cap - 0.3 && Math.random() < 0.22) {
+        const xRatio = Math.max(0.04, Math.min(0.96, x / this.width))
+        const slope =
+          (this.pileHeights[Math.min(count - 1, center + 2)] -
+            this.pileHeights[Math.max(0, center - 2)]) /
+          (BUCKET_PX * 4)
+        const item = this.createSettledItem(
+          this.options.effect,
+          xRatio,
+          Math.max(1.2, Math.min(cap - 0.3, pileH * rand(0.82, 1.02))),
+          2,
+          particle.size * 0.92,
+          Math.atan(-slope) + rand(-0.55, 0.55),
+          particle.color,
+          particle.leafVariant,
+        )
+        item.scaleY = rand(0.42, 0.72)
+        item.scaleX = rand(0.9, 1.1)
+        this.settled.push(item)
+        if (this.settled.length > MAX_SETTLED_ITEMS) {
+          this.settled.shift()
+        }
+        return true
+      }
+      // Merged into the heightfield mound -> let the falling particle softly sink & fade in place
+      return false
+    }
+    return false
+  }
+
+  private targetCount(): number {
+    const widthScale = Math.min(1.5, Math.max(0.65, this.width / 680))
+    return Math.max(
+      6,
+      Math.round(BASE_COUNT[this.options.effect] * DENSITY_MULTIPLIER[this.options.density] * widthScale),
+    )
+  }
+
+  private pickColor(effect: EffectKind): string {
+    const { dark, nightBoost } = this.options
+    switch (effect) {
+      case 'snow':
+        return dark ? '#eef6ff' : '#6b9ad0'
+      case 'rain':
+        return dark ? '#9ecbff' : '#4a80bf'
+      case 'sakura':
+        return pick(dark ? SAKURA_COLORS_DARK : SAKURA_COLORS_LIGHT)
+      case 'firefly':
+        return pick(nightBoost || dark ? FIREFLY_COLORS_NIGHT : FIREFLY_COLORS_DAY)
+      case 'autumn':
+        return pick(dark ? AUTUMN_TOP_DARK : AUTUMN_TOP_LIGHT)
+    }
+  }
+
+  private spawn(randomY: boolean): Particle {
+    const { effect, windFactor } = this.options
+    const w = this.width
+    const flatY = this.height - PLATFORM_DROP
+    const y = randomY ? rand(0, flatY - 8) : rand(-24, -4)
+    const color = this.pickColor(effect)
+
+    switch (effect) {
+      case 'snow':
+        return {
+          x: rand(0, w),
+          y,
+          vx: rand(-7, 9) * windFactor,
+          vy: rand(14, 30),
+          // Tiny delicate snow specks matching Antigravity reference
+          size: rand(0.9, 2.0),
+          alpha: rand(0.42, 0.88),
+          phase: rand(0, Math.PI * 2),
+          speed: rand(0.8, 1.6),
+          rotation: 0,
+          spin: 0,
+          tilt: 0,
+          tiltSpeed: 0,
+          color,
+          life: 0,
+          maxLife: 1,
+          leafVariant: 0,
+        }
+
+      case 'rain':
+        return {
+          x: rand(-20, w + 40),
+          y: randomY ? rand(0, flatY - 4) : rand(-36, -6),
+          vx: -38 * windFactor,
+          vy: rand(240, 360),
+          size: rand(10, 18),
+          alpha: rand(0.28, 0.62),
+          phase: 0,
+          speed: 1,
+          rotation: 0,
+          spin: 0,
+          tilt: 0,
+          tiltSpeed: 0,
+          color,
+          life: 0,
+          maxLife: 1,
+          leafVariant: 0,
+        }
+
+      case 'sakura':
+        return {
+          x: rand(-10, w + 10),
+          y,
+          vx: rand(-8, 22) * windFactor,
+          vy: rand(20, 40),
+          size: rand(4.5, 8.0),
+          alpha: rand(0.6, 0.95),
+          phase: rand(0, Math.PI * 2),
+          speed: rand(1.1, 2.2),
+          rotation: rand(0, Math.PI * 2),
+          spin: rand(-1.8, 1.8),
+          tilt: rand(0, Math.PI * 2),
+          tiltSpeed: rand(1.4, 3.0),
+          color,
+          life: 0,
+          maxLife: 1,
+          leafVariant: 0,
+        }
+
+      case 'firefly': {
+        const maxLife = rand(10, 18)
+        return {
+          x: rand(14, w - 14),
+          y: rand(16, flatY - 12),
+          vx: rand(-3.5, 3.5),
+          vy: rand(-2.4, 2.4),
+          size: rand(1.8, 3.2),
+          alpha: rand(0.45, 0.96),
+          phase: rand(0, Math.PI * 2),
+          speed: rand(0.5, 1.05),
+          rotation: 0,
+          spin: 0,
+          tilt: rand(0, Math.PI * 2),
+          tiltSpeed: rand(0.18, 0.42),
+          color,
+          life: randomY ? rand(0, maxLife) : 0,
+          maxLife,
+          leafVariant: 0,
+        }
+      }
+
+      case 'autumn': {
+        const roll = Math.random()
+        return {
+          x: rand(-10, w + 10),
+          y,
+          vx: rand(-14, 24) * windFactor,
+          vy: rand(22, 46),
+          size: rand(6.4, 9.8),
+          alpha: rand(0.78, 0.98),
+          phase: rand(0, Math.PI * 2),
+          speed: rand(1.0, 2.0),
+          rotation: rand(0, Math.PI * 2),
+          spin: rand(-2.2, 2.2),
+          tilt: rand(0, Math.PI * 2),
+          tiltSpeed: rand(1.2, 2.6),
+          color,
+          life: 0,
+          maxLife: 1,
+          leafVariant: roll < 0.5 ? 0 : roll < 0.8 ? 1 : 2,
+        }
+      }
+    }
+  }
+
+  private rebuild(): void {
+    const count = this.targetCount()
+    this.particles = []
+    for (let i = 0; i < count; i++) {
+      this.particles.push(this.spawn(true))
+    }
+  }
+
+  private syncCount(): void {
+    const target = this.targetCount()
+    const regularCount = this.particles.filter((p) => !p.burst).length
+    for (let i = regularCount; i < target; i++) {
+      this.particles.push(this.spawn(true))
+    }
+    if (regularCount > target) {
+      let toRemove = regularCount - target
+      for (let i = this.particles.length - 1; i >= 0 && toRemove > 0; i--) {
+        if (!this.particles[i].burst) {
+          this.particles.splice(i, 1)
+          toRemove--
+        }
+      }
+    }
+  }
+
+  step(dt: number): void {
+    const clampedDt = Math.min(dt, 0.05)
+    this.elapsed += clampedDt
+    const { effect, windFactor, growthSpeed } = this.options
+    const speedMult = GROWTH_SPEED_MULTIPLIER[growthSpeed]
+    const w = this.width
+    const flatY = this.height - PLATFORM_DROP
+
+    if (this.clearing) {
+      let settledBack = true
+      const rate = 6.5 * clampedDt
+      if (this.waterLevel > 2.25) {
+        this.waterLevel = Math.max(2.2, this.waterLevel - (this.waterLevel - 2.2) * Math.min(1, rate))
+        settledBack = false
+      }
+      for (let i = 0; i < this.pileHeights.length; i++) {
+        const diff = this.pileHeights[i] - this.baseHeights[i]
+        if (diff > 0.15) {
+          this.pileHeights[i] -= diff * Math.min(1, rate)
+          settledBack = false
+        } else {
+          this.pileHeights[i] = this.baseHeights[i]
+        }
+      }
+      for (const b of this.grassBlades) {
+        const diff = b.currentHeight - b.baseHeight
+        if (diff > 0.15) {
+          b.currentHeight -= diff * Math.min(1, rate)
+          settledBack = false
+        } else {
+          b.currentHeight = b.baseHeight
+        }
+      }
+      const baselineSettled = effect === 'autumn' ? 40 : 28
+      if (this.settled.length > baselineSettled) {
+        this.settled.splice(baselineSettled, Math.min(10, this.settled.length - baselineSettled))
+        settledBack = false
+      }
+      if (settledBack) {
+        this.clearing = false
+      }
+    } else {
+      this.idleSeconds += clampedDt * speedMult
+      if (effect === 'firefly' && !this.grassGrowthStopped && speedMult > 0 && this.grassBlades.length > 0) {
+        this.grassIdleClock += clampedDt * speedMult
+        let reachedCount = 0
+        for (const b of this.grassBlades) {
+          if (this.grassIdleClock > b.growthDelay && b.currentHeight < b.maxHeight) {
+            b.currentHeight = Math.min(
+              b.maxHeight,
+              b.currentHeight + b.growthRate * speedMult * clampedDt,
+            )
+          }
+          if (b.currentHeight >= b.maxHeight - 0.15) {
+            reachedCount++
+          }
+        }
+        // Global stop once 30%–45% of grass blades reach their individual cap
+        if (reachedCount / this.grassBlades.length >= this.grassStopRatio) {
+          this.grassGrowthStopped = true
+        }
+      }
+    }
+
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i]
+
+      if (p.burst) {
+        p.life += clampedDt
+        p.x += p.vx * clampedDt
+        p.y += p.vy * clampedDt
+        p.vy += 135 * clampedDt
+        p.rotation += p.spin * clampedDt
+        p.alpha = Math.max(0, 1 - p.life / p.maxLife)
+        if (p.life >= p.maxLife) {
+          this.particles.splice(i, 1)
+        }
+        continue
+      }
+
+      if (effect === 'firefly') {
+        p.life += clampedDt
+        p.phase += p.speed * clampedDt
+        p.tilt += p.tiltSpeed * clampedDt
+        const idlePull = Math.min(2.2, this.idleSeconds * 0.03)
+        p.x += (p.vx + Math.sin(p.tilt) * 4.5 * windFactor) * clampedDt
+        p.y += (p.vy + Math.cos(p.tilt * 0.8) * 3.2 + idlePull * 0.12) * clampedDt
+
+        const floorY = this.platformY(p.x) - 8
+        if (p.x < 10) p.vx = Math.abs(p.vx)
+        if (p.x > w - 10) p.vx = -Math.abs(p.vx)
+        if (p.y < 14) p.vy = Math.abs(p.vy)
+        if (p.y > floorY) p.vy = -Math.abs(p.vy)
+        if (p.life >= p.maxLife) {
+          this.particles[i] = this.spawn(false)
+        }
+        continue
+      }
+
+      if (effect === 'rain') {
+        p.x += p.vx * clampedDt
+        p.y += p.vy * clampedDt
+        const idx = Math.max(0, Math.min(this.waterDisp.length - 1, Math.round(p.x / BUCKET_PX)))
+        const surfaceY =
+          this.platformY(p.x) - this.waterLevel * this.cornerTaper(p.x) + (this.waterDisp[idx] || 0)
+        if (p.y >= surfaceY) {
+          // Gently raise flat water level (strictly capped) + inject micro-wave impulse
+          if (!this.clearing && speedMult > 0) {
+            this.waterLevel = Math.min(HARD_CAP.rain, this.waterLevel + 0.004 * speedMult)
+          }
+          if (idx > 1 && idx < this.waterVel.length - 2) {
+            this.waterVel[idx] += 13
+            this.waterVel[idx - 1] += 6
+            this.waterVel[idx + 1] += 6
+          }
+          if (Math.random() < 0.58 && this.splashes.length < 32) {
+            this.splashes.push({
+              x: p.x,
+              y: surfaceY,
+              radius: 1.1,
+              maxRadius: rand(6.5, 12.5),
+              alpha: 0.62,
+              kind: 'ring',
+            })
+          }
+          this.particles[i] = this.spawn(false)
+        } else if (p.x < -30) {
+          p.x = w + 15
+        }
+        continue
+      }
+
+      if (p.fading) {
+        // Smooth landing settle: gently sink into the mound and dissolve over ~1s (snow ~0.5s)
+        p.vx *= Math.max(0, 1 - 6 * clampedDt)
+        p.spin *= Math.max(0, 1 - 6 * clampedDt)
+        p.x += p.vx * clampedDt
+        p.y += (effect === 'snow' ? 2.2 : 3.2) * clampedDt
+        p.rotation += p.spin * clampedDt
+        p.alpha -= (effect === 'snow' ? 1.85 : 0.92) * clampedDt
+        if (p.alpha <= 0.02) {
+          this.particles[i] = this.spawn(false)
+        }
+        continue
+      }
+
+      // Snow, Sakura, Autumn
+      p.phase += p.speed * clampedDt
+      p.rotation += p.spin * clampedDt
+      p.tilt += p.tiltSpeed * clampedDt
+      const sway = effect === 'snow' ? Math.sin(p.phase) * 14 : Math.sin(p.phase) * 24
+      p.x += (p.vx + sway) * clampedDt
+      p.y += p.vy * clampedDt
+
+      const surfaceY = this.platformY(p.x) - this.samplePileAt(p.x)
+      if (p.y >= surfaceY) {
+        const depositAmount =
+          effect === 'snow' ? p.size * 0.045 : effect === 'sakura' ? 0.6 : 0.68
+        const settledInPlace = this.depositAt(p.x, depositAmount, p)
+
+        if (effect === 'snow' && Math.random() < 0.25 && this.splashes.length < 16) {
+          this.splashes.push({
+            x: p.x,
+            y: surfaceY,
+            radius: p.size * 0.75,
+            maxRadius: p.size * 1.15,
+            alpha: p.alpha * 0.5,
+            kind: 'melt',
+          })
+        }
+
+        if (settledInPlace) {
+          this.particles[i] = this.spawn(false)
+        } else {
+          // Softly fade out on contact rather than vanishing abruptly
+          p.fading = true
+        }
+      } else if (p.x < -24) {
+        p.x = w + 16
+      } else if (p.x > w + 24) {
+        p.x = -16
+      } else if (p.y > flatY + PLATFORM_DROP + 8) {
+        this.particles[i] = this.spawn(false)
+      }
+    }
+
+    // Propagate subtle damped shallow-water ripples when raining
+    if (effect === 'rain' && this.waterDisp.length > 4) {
+      const len = this.waterDisp.length
+      const tension = 95
+      const damping = 4.2
+      const spread = 0.24
+      for (let i = 1; i < len - 1; i++) {
+        const accel = -tension * this.waterDisp[i] - damping * this.waterVel[i]
+        this.waterVel[i] += accel * clampedDt
+        this.waterDisp[i] += this.waterVel[i] * clampedDt
+        // Clamp micro-wave amplitude so the water stays calm & level
+        if (this.waterDisp[i] > 1.6) this.waterDisp[i] = 1.6
+        if (this.waterDisp[i] < -1.6) this.waterDisp[i] = -1.6
+      }
+      for (let pass = 0; pass < 2; pass++) {
+        for (let i = 1; i < len - 1; i++) {
+          const leftD = spread * (this.waterDisp[i] - this.waterDisp[i - 1])
+          const rightD = spread * (this.waterDisp[i] - this.waterDisp[i + 1])
+          this.waterVel[i - 1] += leftD * 22 * clampedDt
+          this.waterVel[i + 1] += rightD * 22 * clampedDt
+        }
+      }
+      this.waterDisp[0] = 0
+      this.waterDisp[len - 1] = 0
+    }
+
+    for (let i = this.splashes.length - 1; i >= 0; i--) {
+      const s = this.splashes[i]
+      if (s.kind === 'ring') {
+        s.radius += 26 * clampedDt
+        s.alpha -= 1.8 * clampedDt
+      } else {
+        s.alpha -= 1.35 * clampedDt
+      }
+      if (s.alpha <= 0.01 || s.radius >= s.maxRadius) {
+        this.splashes.splice(i, 1)
+      }
+    }
+  }
+
+  private drawLeafShape(
+    ctx: CanvasRenderingContext2D,
+    r: number,
+    variant: number,
+    dark: boolean,
+    layer?: 0 | 1 | 2,
+  ): void {
+    const buildPath = () => {
+      ctx.beginPath()
+      if (variant === 0) {
+        // Graceful curved Japanese maple (Acer palmatum) 5-lobe silhouette
+        ctx.moveTo(0, r * 0.52)
+        // Bottom-right small lobe
+        ctx.bezierCurveTo(r * 0.25, r * 0.58, r * 0.58, r * 0.65, r * 0.72, r * 0.48)
+        ctx.bezierCurveTo(r * 0.55, r * 0.34, r * 0.42, r * 0.25, r * 0.34, r * 0.16)
+        // Mid-right main lobe
+        ctx.bezierCurveTo(r * 0.62, r * 0.18, r * 0.92, -r * 0.04, r * 1.05, -r * 0.26)
+        ctx.bezierCurveTo(r * 0.78, -r * 0.34, r * 0.5, -r * 0.24, r * 0.28, -r * 0.16)
+        // Center tall slender lobe
+        ctx.bezierCurveTo(r * 0.34, -r * 0.55, r * 0.18, -r * 0.92, 0, -r * 1.18)
+        ctx.bezierCurveTo(-r * 0.18, -r * 0.92, -r * 0.34, -r * 0.55, -r * 0.28, -r * 0.16)
+        // Mid-left main lobe
+        ctx.bezierCurveTo(-r * 0.5, -r * 0.24, -r * 0.78, -r * 0.34, -r * 1.05, -r * 0.26)
+        ctx.bezierCurveTo(-r * 0.92, -r * 0.04, -r * 0.62, r * 0.18, -r * 0.34, r * 0.16)
+        // Bottom-left small lobe
+        ctx.bezierCurveTo(-r * 0.42, r * 0.25, -r * 0.55, r * 0.34, -r * 0.72, r * 0.48)
+        ctx.bezierCurveTo(-r * 0.58, r * 0.65, -r * 0.25, r * 0.58, 0, r * 0.52)
+        ctx.closePath()
+      } else if (variant === 1) {
+        // Slender curved autumn elm/birch leaf
+        ctx.moveTo(0, -r * 1.08)
+        ctx.bezierCurveTo(r * 0.66, -r * 0.5, r * 0.64, r * 0.28, 0, r * 0.78)
+        ctx.bezierCurveTo(-r * 0.64, r * 0.28, -r * 0.66, -r * 0.5, 0, -r * 1.08)
+        ctx.closePath()
+      } else {
+        // Soft curved ginkgo fan leaf
+        ctx.moveTo(0, r * 0.68)
+        ctx.bezierCurveTo(r * 0.85, r * 0.18, r * 0.95, -r * 0.48, r * 0.55, -r * 0.78)
+        ctx.bezierCurveTo(r * 0.28, -r * 0.94, r * 0.08, -r * 0.72, 0, -r * 0.32)
+        ctx.bezierCurveTo(-r * 0.08, -r * 0.72, -r * 0.28, -r * 0.94, -r * 0.55, -r * 0.78)
+        ctx.bezierCurveTo(-r * 0.95, -r * 0.48, -r * 0.85, r * 0.18, 0, r * 0.68)
+        ctx.closePath()
+      }
+    }
+
+    if (layer === 1 || layer === 2) {
+      ctx.save()
+      ctx.translate(0, 1.3)
+      ctx.fillStyle = dark ? 'rgba(12, 6, 4, 0.52)' : 'rgba(65, 22, 8, 0.26)'
+      buildPath()
+      ctx.fill()
+      ctx.restore()
+    }
+
+    buildPath()
+    ctx.fill()
+
+    if (layer !== undefined) {
+      ctx.strokeStyle =
+        layer === 2
+          ? dark
+            ? 'rgba(255, 232, 180, 0.32)'
+            : 'rgba(95, 36, 12, 0.26)'
+          : dark
+            ? 'rgba(18, 8, 4, 0.48)'
+            : 'rgba(85, 32, 10, 0.3)'
+      ctx.lineWidth = 0.72
+      ctx.stroke()
+    }
+
+    // Fine veins & curved stem
+    if (layer !== 0) {
+      ctx.strokeStyle = dark ? 'rgba(255, 238, 205, 0.34)' : 'rgba(85, 28, 8, 0.28)'
+      ctx.lineWidth = 0.65
+      ctx.beginPath()
+      if (variant === 0) {
+        ctx.moveTo(0, r * 0.48)
+        ctx.lineTo(0, -r * 0.82)
+        ctx.moveTo(0, r * 0.3)
+        ctx.lineTo(r * 0.68, -r * 0.18)
+        ctx.moveTo(0, r * 0.3)
+        ctx.lineTo(-r * 0.68, -r * 0.18)
+        ctx.moveTo(0, r * 0.48)
+        ctx.quadraticCurveTo(r * 0.08, r * 0.82, r * 0.18, r * 1.05)
+      } else {
+        ctx.moveTo(0, -r * 0.72)
+        ctx.lineTo(0, r * 0.98)
+      }
+      ctx.stroke()
+    }
+  }
+
+  private drawSakuraPetal(ctx: CanvasRenderingContext2D, r: number): void {
+    ctx.beginPath()
+    ctx.moveTo(0, -r * 0.85)
+    ctx.bezierCurveTo(r * 0.85, -r * 0.95, r * 0.95, r * 0.45, 0, r)
+    ctx.bezierCurveTo(-r * 0.95, r * 0.45, -r * 0.85, -r * 0.95, 0, -r * 0.85)
+    ctx.closePath()
+    ctx.fill()
+  }
+
+  private renderGrass(ctx: CanvasRenderingContext2D): void {
+    if (this.grassBlades.length === 0) return
+    const { dark, nightBoost, windFactor } = this.options
+    const count = this.pileHeights.length
+
+    // 1. Thin deep-green root turf hugging the curved platform so the base looks dense & anchored
+    if (count >= 2) {
+      ctx.save()
+      ctx.beginPath()
+      for (let i = 0; i < count; i++) {
+        const x = Math.min(this.width, i * BUCKET_PX)
+        const turfH = 2.4 * this.cornerTaper(x)
+        const y = this.platformY(x) - turfH
+        if (i === 0) ctx.moveTo(x, y)
+        else ctx.lineTo(x, y)
+      }
+      for (let i = count - 1; i >= 0; i--) {
+        const x = Math.min(this.width, i * BUCKET_PX)
+        ctx.lineTo(x, this.platformY(x) + 0.6)
+      }
+      ctx.closePath()
+      ctx.fillStyle = dark ? 'rgba(18, 38, 22, 0.92)' : 'rgba(34, 72, 38, 0.72)'
+      ctx.fill()
+      ctx.restore()
+    }
+
+    // 2. Render 3 depth layers back-to-front (deep shadow -> mid forest -> sunlit/firefly tips)
+    ctx.save()
+    ctx.lineCap = 'round'
+    for (let pass = 0 as 0 | 1 | 2; pass <= 2; pass = (pass + 1) as 0 | 1 | 2) {
+      for (const b of this.grassBlades) {
+        if (b.layer !== pass || b.currentHeight < 0.35) continue
+        const x = b.xRatio * this.width
+        const baseY = this.platformY(x) + 0.6
+        const bladeH = b.currentHeight
+        const growthFrac = (bladeH - b.baseHeight) / Math.max(1, b.maxHeight - b.baseHeight)
+        const swayAmp = (0.7 + growthFrac * 1.9) * (pass === 0 ? 0.55 : pass === 1 ? 0.85 : 1.15)
+        const sway = Math.sin(this.elapsed * b.swaySpeed + b.phase) * swayAmp * windFactor
+        const tipX = x + b.lean + sway
+        const tipY = baseY - bladeH
+        const ctrlX = x + (b.lean + sway) * 0.45 + b.curve * 0.35
+        const ctrlY = baseY - bladeH * 0.56
+
+        // Young sprouts have a fresher, brighter tender-green hue than older grass blades
+        const hue = b.isSprout ? 96 + b.tone * 16 : 114 + b.tone * 22 - pass * 4
+        const sat = b.isSprout
+          ? dark
+            ? 54 + b.tone * 14
+            : 58 + b.tone * 14
+          : dark
+            ? 32 + pass * 7 + b.tone * 14
+            : 38 + pass * 8 + b.tone * 14
+        const light = b.isSprout
+          ? dark
+            ? 34 + b.tone * 14
+            : 40 + b.tone * 12
+          : dark
+            ? pass === 0
+              ? 12 + b.tone * 6
+              : pass === 1
+                ? 18 + b.tone * 9
+                : (nightBoost ? 28 : 26) + b.tone * 11
+            : pass === 0
+              ? 20 + b.tone * 7
+              : pass === 1
+                ? 28 + b.tone * 9
+                : 36 + b.tone * 10
+
+        ctx.strokeStyle = `hsla(${hue}, ${sat}%, ${light}%, ${pass === 0 ? 0.95 : pass === 1 ? 0.9 : 0.88})`
+        ctx.lineWidth = b.width
+        ctx.beginPath()
+        ctx.moveTo(x, baseY)
+        ctx.quadraticCurveTo(ctrlX, ctrlY, tipX, tipY)
+        ctx.stroke()
+      }
+    }
+    ctx.restore()
+  }
+
+  private renderAccumulation(ctx: CanvasRenderingContext2D): void {
+    const count = this.pileHeights.length
+    if (count < 2) return
+    const { effect, dark } = this.options
+
+    if (effect === 'firefly') {
+      this.renderGrass(ctx)
+      return
+    }
+
+    if (effect === 'rain') {
+      // Calm, level water layer with subtle live ripple displacement along the surface
+      ctx.save()
+      ctx.beginPath()
+      for (let i = 0; i < count; i++) {
+        const x = Math.min(this.width, i * BUCKET_PX)
+        const taper = this.cornerTaper(x)
+        const wave = (this.waterDisp[i] || 0) * taper
+        const y = this.platformY(x) - this.waterLevel * taper + wave
+        if (i === 0) ctx.moveTo(x, y)
+        else ctx.lineTo(x, y)
+      }
+      for (let i = count - 1; i >= 0; i--) {
+        const x = Math.min(this.width, i * BUCKET_PX)
+        ctx.lineTo(x, this.platformY(x) + 0.5)
+      }
+      ctx.closePath()
+
+      const flatY = this.height - PLATFORM_DROP
+      const grad = ctx.createLinearGradient(0, flatY - this.waterLevel - 2, 0, flatY + PLATFORM_DROP)
+      grad.addColorStop(0, dark ? 'rgba(166, 210, 255, 0.42)' : 'rgba(98, 154, 218, 0.38)')
+      grad.addColorStop(1, dark ? 'rgba(110, 170, 245, 0.16)' : 'rgba(110, 162, 222, 0.14)')
+      ctx.fillStyle = grad
+      ctx.fill()
+
+      // Delicate shimmering meniscus line along the level water top
+      ctx.beginPath()
+      for (let i = 0; i < count; i++) {
+        const x = Math.min(this.width, i * BUCKET_PX)
+        const taper = this.cornerTaper(x)
+        const wave = (this.waterDisp[i] || 0) * taper
+        const y = this.platformY(x) - this.waterLevel * taper + wave
+        if (i === 0) ctx.moveTo(x, y)
+        else ctx.lineTo(x, y)
+      }
+      ctx.strokeStyle = dark ? 'rgba(214, 236, 255, 0.55)' : 'rgba(255, 255, 255, 0.65)'
+      ctx.lineWidth = 0.85
+      ctx.stroke()
+      ctx.restore()
+      return
+    }
+
+    if (effect === 'snow') {
+      ctx.save()
+      ctx.beginPath()
+      for (let i = 0; i < count; i++) {
+        const x = Math.min(this.width, i * BUCKET_PX)
+        const y = this.platformY(x) - this.pileHeights[i]
+        if (i === 0) ctx.moveTo(x, y)
+        else ctx.lineTo(x, y)
+      }
+      for (let i = count - 1; i >= 0; i--) {
+        const x = Math.min(this.width, i * BUCKET_PX)
+        ctx.lineTo(x, this.platformY(x) + 0.5)
+      }
+      ctx.closePath()
+
+      const flatY = this.height - PLATFORM_DROP
+      const maxH = Math.max(4, this.getMaxPileHeight())
+      const grad = ctx.createLinearGradient(0, flatY - maxH - 2, 0, flatY + PLATFORM_DROP)
+
+      if (dark) {
+        grad.addColorStop(0, 'rgba(246, 251, 255, 0.95)')
+        grad.addColorStop(0.55, 'rgba(220, 237, 255, 0.88)')
+        grad.addColorStop(1, 'rgba(188, 216, 245, 0.82)')
+      } else {
+        // High-contrast crisp icy blue-white snow so it stands out clearly on light mode white backgrounds
+        grad.addColorStop(0, 'rgba(226, 240, 255, 0.98)')
+        grad.addColorStop(0.55, 'rgba(196, 222, 248, 0.96)')
+        grad.addColorStop(1, 'rgba(166, 200, 236, 0.94)')
+      }
+      ctx.fillStyle = grad
+      ctx.fill()
+
+      if (!dark) {
+        // Crisp soft icy rim stroke along the top crest for daylight legibility
+        ctx.beginPath()
+        for (let i = 0; i < count; i++) {
+          const x = Math.min(this.width, i * BUCKET_PX)
+          const y = this.platformY(x) - this.pileHeights[i]
+          if (i === 0) ctx.moveTo(x, y)
+          else ctx.lineTo(x, y)
+        }
+        ctx.strokeStyle = 'rgba(116, 162, 214, 0.72)'
+        ctx.lineWidth = 1
+        ctx.stroke()
+      }
+      ctx.restore()
+      return
+    }
+
+    // Autumn & Sakura: snow-like bumpy mound filled with crisp organic crushed-leaf/petal mosaic texture
+    ctx.save()
+    ctx.beginPath()
+    for (let i = 0; i < count; i++) {
+      const x = Math.min(this.width, i * BUCKET_PX)
+      const jitter = Math.sin(i * 3.7) * 0.65
+      const y = this.platformY(x) - Math.max(0.2, this.pileHeights[i] + jitter * this.cornerTaper(x))
+      if (i === 0) ctx.moveTo(x, y)
+      else ctx.lineTo(x, y)
+    }
+    for (let i = count - 1; i >= 0; i--) {
+      const x = Math.min(this.width, i * BUCKET_PX)
+      ctx.lineTo(x, this.platformY(x) + 0.5)
+    }
+    ctx.closePath()
+
+    const flatY = this.height - PLATFORM_DROP
+    const maxH = Math.max(4, this.getMaxPileHeight())
+    const moundGrad = ctx.createLinearGradient(0, flatY - maxH - 2, 0, flatY + PLATFORM_DROP)
+    if (effect === 'autumn') {
+      moundGrad.addColorStop(0, dark ? 'rgba(196, 86, 36, 0.88)' : 'rgba(198, 90, 36, 0.86)')
+      moundGrad.addColorStop(1, dark ? 'rgba(132, 48, 22, 0.86)' : 'rgba(148, 56, 26, 0.84)')
+    } else {
+      moundGrad.addColorStop(0, dark ? 'rgba(244, 178, 208, 0.86)' : 'rgba(242, 150, 188, 0.86)')
+      moundGrad.addColorStop(1, dark ? 'rgba(192, 114, 150, 0.8)' : 'rgba(212, 108, 150, 0.8)')
+    }
+    ctx.fillStyle = moundGrad
+    ctx.fill()
+
+    // Clip inside the mound and scatter deterministic crushed leaf/petal flecks for organic crumbly texture
+    ctx.clip()
+    const fleckPalette =
+      effect === 'autumn'
+        ? dark
+          ? ['#ff9c42', '#f7c852', '#e05d2c', '#b5461e', '#ffd573']
+          : ['#eb882a', '#e8ac2c', '#d6552c', '#b0441e', '#f2be54']
+        : dark
+          ? ['#ffe4ef', '#ffb7d2', '#f39bbf', '#ffd1e3', '#e282aa']
+          : ['#ffd6e7', '#f48fb1', '#ec6d9a', '#f8bbd0', '#df6290']
+    const fleckStep = 5
+    for (let fx = 8; fx < this.width - 8; fx += fleckStep) {
+      const localH = this.samplePileAt(fx)
+      if (localH < 1.2) continue
+      const py = this.platformY(fx)
+      const rows = Math.max(1, Math.min(4, Math.ceil(localH / 3.2)))
+      for (let r = 0; r < rows; r++) {
+        // Deterministic hash from fx & r so texture stays rock-steady without flickering
+        const h1 = Math.sin(fx * 12.9898 + r * 78.233) * 43758.5453
+        const frac1 = h1 - Math.floor(h1)
+        const h2 = Math.sin(fx * 39.346 + r * 11.135) * 24634.6345
+        const frac2 = h2 - Math.floor(h2)
+        const cx = fx + (frac1 - 0.5) * 4.5
+        const cy = py - frac2 * localH
+        const rx = 1.6 + frac1 * 2.4
+        const ry = 0.85 + frac2 * 1.15
+        const rot = (frac1 - 0.5) * 1.6
+        ctx.fillStyle = fleckPalette[Math.floor((frac1 + frac2) * 5) % fleckPalette.length]
+        ctx.globalAlpha = 0.55 + frac2 * 0.4
+        ctx.save()
+        ctx.translate(cx, cy)
+        ctx.rotate(rot)
+        ctx.beginPath()
+        ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.restore()
+      }
+    }
+    ctx.restore()
+
+    if (this.settled.length > 0) {
+      for (const item of this.settled) {
+        const x = item.xRatio * this.width
+        const localH = this.samplePileAt(x)
+        const y = this.platformY(x) - Math.max(item.yOffset, localH * 0.85)
+        ctx.save()
+        ctx.translate(x, y)
+        ctx.rotate(item.rotation)
+        ctx.scale(item.scaleX, item.scaleY)
+        ctx.globalAlpha = item.alpha
+        ctx.fillStyle = item.color
+        const drawSize = item.size * this.options.leafScale
+        if (effect === 'sakura') {
+          this.drawSakuraPetal(ctx, drawSize)
+          ctx.strokeStyle = dark ? 'rgba(30, 12, 22, 0.28)' : 'rgba(180, 75, 115, 0.22)'
+          ctx.lineWidth = 0.65
+          ctx.stroke()
+        } else {
+          this.drawLeafShape(ctx, drawSize, item.leafVariant, dark, item.layer)
+        }
+        ctx.restore()
+      }
+    }
+  }
+
+  render(ctx: CanvasRenderingContext2D): void {
+    ctx.clearRect(0, 0, this.width, this.height)
+    const { effect, dark, nightBoost } = this.options
+
+    this.renderAccumulation(ctx)
+
+    for (const p of this.particles) {
+      if (effect === 'snow') {
+        ctx.save()
+        ctx.globalAlpha = p.alpha
+        const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.size)
+        grad.addColorStop(0, p.color)
+        grad.addColorStop(1, 'rgba(255,255,255,0)')
+        ctx.fillStyle = grad
+        ctx.beginPath()
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.restore()
+        continue
+      }
+
+      if (effect === 'rain') {
+        ctx.save()
+        ctx.globalAlpha = p.alpha
+        if (p.burst) {
+          ctx.fillStyle = p.color
+          ctx.beginPath()
+          ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2)
+          ctx.fill()
+        } else {
+          const dx = p.vx * 0.042
+          const dy = p.size
+          ctx.strokeStyle = p.color
+          ctx.lineWidth = 1.15
+          ctx.lineCap = 'round'
+          ctx.beginPath()
+          ctx.moveTo(p.x, p.y)
+          ctx.lineTo(p.x + dx, p.y + dy)
+          ctx.stroke()
+        }
+        ctx.restore()
+        continue
+      }
+
+      if (effect === 'firefly') {
+        const fadeIn = Math.min(1, p.life / 2.2)
+        const fadeOut = Math.min(1, Math.max(0, (p.maxLife - p.life) / 2.4))
+        const smoothIn = fadeIn * fadeIn * (3 - 2 * fadeIn)
+        const smoothOut = fadeOut * fadeOut * (3 - 2 * fadeOut)
+        const lifeEnvelope = smoothIn * smoothOut
+        if (lifeEnvelope <= 0.005) continue
+
+        const pulse = 0.38 + 0.62 * (0.5 + 0.5 * Math.sin(p.phase * 1.6))
+        const boost = nightBoost ? 1.25 : 0.78
+        const alpha = Math.min(1, p.alpha * pulse * boost * lifeEnvelope)
+        const glowRadius = p.size * (nightBoost ? 4.6 : 3.2)
+
+        ctx.save()
+        ctx.globalAlpha = alpha
+        const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, glowRadius)
+        grad.addColorStop(0, p.color)
+        grad.addColorStop(0.35, dark ? 'rgba(232,255,122,0.45)' : 'rgba(245,196,65,0.4)')
+        grad.addColorStop(1, 'rgba(232,255,122,0)')
+        ctx.fillStyle = grad
+        ctx.beginPath()
+        ctx.arc(p.x, p.y, glowRadius, 0, Math.PI * 2)
+        ctx.fill()
+
+        ctx.fillStyle = '#ffffff'
+        ctx.globalAlpha = Math.min(1, alpha * 0.9)
+        ctx.beginPath()
+        ctx.arc(p.x, p.y, p.size * 0.45, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.restore()
+        continue
+      }
+
+      if (effect === 'sakura') {
+        const scaleY = 0.42 + 0.58 * Math.abs(Math.cos(p.tilt))
+        ctx.save()
+        ctx.translate(p.x, p.y)
+        ctx.rotate(p.rotation)
+        ctx.scale(1, scaleY)
+        ctx.globalAlpha = p.alpha
+        ctx.fillStyle = p.color
+        this.drawSakuraPetal(ctx, p.size * this.options.leafScale)
+        ctx.restore()
+        continue
+      }
+
+      const scaleX = 0.45 + 0.55 * Math.abs(Math.cos(p.tilt))
+      ctx.save()
+      ctx.translate(p.x, p.y)
+      ctx.rotate(p.rotation)
+      ctx.scale(scaleX, 1)
+      ctx.globalAlpha = p.alpha
+      ctx.fillStyle = p.color
+      this.drawLeafShape(ctx, p.size * this.options.leafScale, p.leafVariant, dark)
+      ctx.restore()
+    }
+
+    for (const s of this.splashes) {
+      ctx.save()
+      ctx.globalAlpha = Math.max(0, s.alpha)
+      if (s.kind === 'ring') {
+        ctx.strokeStyle = dark ? '#b8dcff' : '#5b8ec9'
+        ctx.lineWidth = 0.9
+        ctx.beginPath()
+        ctx.ellipse(s.x, s.y, s.radius, s.radius * 0.28, 0, 0, Math.PI * 2)
+        ctx.stroke()
+        if (s.radius > 3.2) {
+          ctx.globalAlpha = Math.max(0, s.alpha * 0.5)
+          ctx.beginPath()
+          ctx.ellipse(s.x, s.y, s.radius * 0.55, s.radius * 0.16, 0, 0, Math.PI * 2)
+          ctx.stroke()
+        }
+      } else {
+        ctx.fillStyle = dark ? '#eef6ff' : '#9ab9db'
+        ctx.beginPath()
+        ctx.ellipse(s.x, s.y, s.radius * 1.4, s.radius * 0.5, 0, 0, Math.PI * 2)
+        ctx.fill()
+      }
+      ctx.restore()
+    }
+  }
+}

@@ -1,0 +1,4 @@
+node_modules/
+lib/season.testable.mjs
+.DS_Store
+*.log

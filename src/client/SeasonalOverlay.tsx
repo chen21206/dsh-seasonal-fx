@@ -1,0 +1,246 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { ComposerCornerDecor } from './ComposerCornerDecor'
+import { SeasonalParticleEngine } from './effects'
+import type { SeasonalFxStore } from './store'
+
+function readDarkTheme(): boolean {
+  if (typeof document === 'undefined') return false
+  return document.body.hasAttribute('data-ds-dark-theme')
+}
+
+function readReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+interface OverlaySlotProps {
+  sessionId?: string
+  useSession?: <T>(selector: (snap: Record<string, unknown>) => T) => T
+}
+
+function findComposerCard(stage: HTMLElement): HTMLElement | null {
+  // Walk up from overlayAnchor to find the actual rounded composer card (excluding outer wrappers that include the tok/s footer)
+  let el: HTMLElement | null = stage.parentElement
+  for (let depth = 0; depth < 5 && el; depth++) {
+    const cs = getComputedStyle(el)
+    const radius = parseFloat(cs.borderTopLeftRadius || '0')
+    const hasBg = cs.backgroundColor !== 'rgba(0, 0, 0, 0)' && cs.backgroundColor !== 'transparent'
+    const hasBorder = parseFloat(cs.borderTopWidth || '0') > 0
+    if (radius >= 10 && (hasBg || hasBorder)) {
+      return el
+    }
+    el = el.parentElement
+  }
+  return stage.parentElement?.parentElement ?? stage.parentElement
+}
+
+export function createSeasonalOverlay(store: SeasonalFxStore) {
+  return function SeasonalOverlay(props: OverlaySlotProps) {
+    const snap = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
+    const canvasRef = useRef<HTMLCanvasElement | null>(null)
+    const stageRef = useRef<HTMLDivElement | null>(null)
+    const engineRef = useRef<SeasonalParticleEngine | null>(null)
+    const prevSessionIdRef = useRef<string | undefined>(props.sessionId)
+    const [cardMetrics, setCardMetrics] = useState<{ height: number; radius: number }>({
+      height: 92,
+      radius: 16,
+    })
+    const [dark, setDark] = useState<boolean>(readDarkTheme)
+    const [reducedMotion, setReducedMotion] = useState<boolean>(readReducedMotion)
+
+    // Measure the actual composer card height & border-radius dynamically (tracks empty->active transitions & multi-line typing)
+    useEffect(() => {
+      const stage = stageRef.current
+      if (!stage) return
+      const card = findComposerCard(stage)
+      if (!card) return
+      const updateMetrics = () => {
+        const rect = card.getBoundingClientRect()
+        const h = Math.round(rect.height)
+        const r = Math.round(parseFloat(getComputedStyle(card).borderTopLeftRadius || '16')) || 16
+        if (h > 36) {
+          setCardMetrics((prev) => (prev.height === h && prev.radius === r ? prev : { height: h, radius: r }))
+        }
+      }
+      updateMetrics()
+      const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateMetrics) : null
+      ro?.observe(card)
+      return () => ro?.disconnect()
+    }, [snap.resolved.effect, snap.prefs.cornerDecor, props.sessionId])
+
+    // Watch session switches via slot-provided sessionId -> clear accumulation cleanly
+    useEffect(() => {
+      if (prevSessionIdRef.current !== props.sessionId) {
+        prevSessionIdRef.current = props.sessionId
+        engineRef.current?.resetAccumulation(false)
+      }
+    }, [props.sessionId])
+
+    // Watch composer send gestures & typing steps (text input gently pops snow/leaves and clears the pile)
+    useEffect(() => {
+      const stage = stageRef.current
+      if (!stage) return
+      const composerRoot = findComposerCard(stage)
+      if (!composerRoot) return
+
+      let lastTypePopAt = 0
+      const onInput = () => {
+        const now = performance.now()
+        if (now - lastTypePopAt < 90) return
+        lastTypePopAt = now
+        engineRef.current?.triggerTypingStep()
+      }
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+          engineRef.current?.resetAccumulation(true)
+        }
+      }
+      const onClick = (e: MouseEvent) => {
+        const target = e.target as HTMLElement | null
+        const btn = target?.closest('button')
+        if (!btn || btn.classList.contains('dsh-sfx-trigger') || btn.closest('.dsh-sfx-popover')) {
+          return
+        }
+        const label = (btn.getAttribute('aria-label') || btn.title || btn.textContent || '').toLowerCase()
+        if (label.includes('send') || label.includes('发送') || label.includes('排队') || label.includes('插话')) {
+          engineRef.current?.resetAccumulation(true)
+        }
+      }
+
+      composerRoot.addEventListener('input', onInput, true)
+      composerRoot.addEventListener('keydown', onKeyDown, true)
+      composerRoot.addEventListener('click', onClick, true)
+      return () => {
+        composerRoot.removeEventListener('input', onInput, true)
+        composerRoot.removeEventListener('keydown', onKeyDown, true)
+        composerRoot.removeEventListener('click', onClick, true)
+      }
+    }, [snap.resolved.effect])
+
+    // Watch dsh dark-theme attribute mutations on document.body
+    useEffect(() => {
+      if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return
+      setDark(readDarkTheme())
+      const observer = new MutationObserver(() => {
+        setDark(readDarkTheme())
+      })
+      observer.observe(document.body, {
+        attributes: true,
+        attributeFilter: ['data-ds-dark-theme'],
+      })
+      return () => observer.disconnect()
+    }, [])
+
+    // Respect system reduced-motion preference
+    useEffect(() => {
+      if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+      const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
+      const onChange = () => setReducedMotion(mq.matches)
+      onChange()
+      mq.addEventListener?.('change', onChange)
+      return () => mq.removeEventListener?.('change', onChange)
+    }, [])
+
+    const activeEffect = snap.resolved.effect
+
+    useEffect(() => {
+      if (!activeEffect || reducedMotion) {
+        engineRef.current = null
+        return
+      }
+      const canvas = canvasRef.current
+      const stage = stageRef.current
+      if (!canvas || !stage) return
+      const ctx2d = canvas.getContext('2d')
+      if (!ctx2d) return
+
+      const options = {
+        effect: activeEffect,
+        density: snap.prefs.density,
+        growthSpeed: snap.prefs.growthSpeed,
+        leafScale: snap.prefs.leafScale ?? 1,
+        dark,
+        nightBoost: snap.resolved.nightBoost,
+        windFactor: snap.resolved.windFactor,
+      }
+
+      if (!engineRef.current) {
+        engineRef.current = new SeasonalParticleEngine(options)
+      } else {
+        engineRef.current.setOptions(options)
+      }
+
+      const syncSize = () => {
+        const rect = stage.getBoundingClientRect()
+        const width = Math.max(120, Math.round(rect.width))
+        const height = Math.max(60, Math.round(rect.height))
+        const dpr = Math.min(window.devicePixelRatio || 1, 2)
+        canvas.width = Math.round(width * dpr)
+        canvas.height = Math.round(height * dpr)
+        ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0)
+        engineRef.current?.resize(width, height)
+      }
+
+      syncSize()
+      const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncSize) : null
+      ro?.observe(stage)
+
+      let rafId = 0
+      let lastTime = performance.now()
+      let lastAttrUpdate = 0
+
+      const tick = (now: number) => {
+        if (!document.hidden && engineRef.current) {
+          const dt = (now - lastTime) / 1000
+          engineRef.current.step(dt)
+          engineRef.current.render(ctx2d)
+          if (now - lastAttrUpdate > 400) {
+            lastAttrUpdate = now
+            stage.dataset.pileHeight = engineRef.current.getMaxPileHeight().toFixed(1)
+          }
+        }
+        lastTime = now
+        rafId = requestAnimationFrame(tick)
+      }
+
+      rafId = requestAnimationFrame(tick)
+      return () => {
+        cancelAnimationFrame(rafId)
+        ro?.disconnect()
+      }
+    }, [
+      activeEffect,
+      reducedMotion,
+      snap.prefs.density,
+      snap.prefs.growthSpeed,
+      snap.prefs.leafScale,
+      dark,
+      snap.resolved.nightBoost,
+      snap.resolved.windFactor,
+    ])
+
+    if (!activeEffect || reducedMotion) return null
+
+    return (
+      <>
+        <div
+          ref={stageRef}
+          className="dsh-sfx-stage"
+          aria-hidden="true"
+          data-seasonal-effect={activeEffect}
+          data-seasonal-source={snap.resolved.source}
+        >
+          <canvas ref={canvasRef} className="dsh-sfx-canvas" />
+        </div>
+        {snap.prefs.cornerDecor && (
+          <div
+            className="dsh-sfx-corners-wrap"
+            style={{ height: cardMetrics.height, borderRadius: cardMetrics.radius }}
+          >
+            <ComposerCornerDecor effect={activeEffect} dark={dark} />
+          </div>
+        )}
+      </>
+    )
+  }
+}
