@@ -95,7 +95,7 @@ interface BurstGift {
   spin: number
   palette: GiftBoxPalette
   rarity: LootRarity
-  trail: Array<{ x: number; y: number }>
+  trail: Array<{ x: number; y: number; age: number }>
   bouncesLeft: number
   landed: boolean
   sinkOffset: number
@@ -1332,9 +1332,22 @@ export class SeasonalParticleEngine {
       const localSnow = this.cornerTaper(g.x) > 0 ? this.samplePileAt(g.x) : 0
       const groundY = this.platformY(g.x) - localSnow + 0.5
 
+      // Age existing trail points so tail length is consistent across 60Hz/120Hz/240Hz displays
+      const maxTrailAge = g.landed ? 0.2 : 0.32
+      for (let ti = g.trail.length - 1; ti >= 0; ti--) {
+        g.trail[ti].age += dt
+        if (g.trail[ti].age >= maxTrailAge) {
+          g.trail.splice(ti, 1)
+        }
+      }
+
       if (!g.landed) {
-        g.trail.push({ x: g.x, y: g.y - g.h * 0.5 })
-        if (g.trail.length > 10) g.trail.shift()
+        const cx = g.x
+        const cy = g.y - g.h * 0.5
+        const last = g.trail[g.trail.length - 1]
+        if (!last || Math.hypot(cx - last.x, cy - last.y) >= 1.8) {
+          g.trail.push({ x: cx, y: cy, age: 0 })
+        }
 
         g.vy += 460 * dt
         g.x += g.vx * dt
@@ -1382,8 +1395,6 @@ export class SeasonalParticleEngine {
           }
         }
       } else {
-        // Shrink remaining airborne trail quickly after landing
-        if (g.trail.length > 0) g.trail.shift()
         // Stay settled on top of the live snow surface for 1–2s, then softly fade away
         g.y = groundY + g.sinkOffset
         g.rotation += (g.targetRotation - g.rotation) * Math.min(1, 14 * dt)
@@ -1788,26 +1799,41 @@ export class SeasonalParticleEngine {
     if (this.burstGifts.length === 0) return
 
     for (const g of this.burstGifts) {
-      // 1. Clean simple white airborne comet trail (keeps rarity a surprise until landing)
-      if (g.trail.length >= 2) {
-        ctx.save()
-        ctx.lineCap = 'round'
-        ctx.lineJoin = 'round'
-        const len = g.trail.length
-        for (let i = 1; i < len; i++) {
-          const p0 = g.trail[i - 1]
-          const p1 = g.trail[i]
-          const t = i / (len - 1) // 0 at tail, 1 at head
-          const width = Math.max(0.7, t * g.w * 0.34)
-          ctx.globalAlpha = g.alpha * t * t * (dark ? 0.58 : 0.65)
-          ctx.strokeStyle = dark ? 'rgba(255, 255, 255, 0.92)' : 'rgba(248, 252, 255, 0.95)'
-          ctx.lineWidth = width
-          ctx.beginPath()
-          ctx.moveTo(p0.x, p0.y)
-          ctx.lineTo(p1.x, p1.y)
-          ctx.stroke()
+      // 1. Clean simple white airborne comet trail (time-based so it looks crisp at any refresh rate)
+      if (g.trail.length >= 1) {
+        const headX = g.x
+        const headY = g.y - g.h * 0.5
+        const pts = g.landed ? g.trail : [...g.trail, { x: headX, y: headY, age: 0 }]
+        if (pts.length >= 2) {
+          ctx.save()
+          ctx.lineCap = 'round'
+          ctx.lineJoin = 'round'
+          const maxAge = g.landed ? 0.2 : 0.32
+          for (let i = 1; i < pts.length; i++) {
+            const p0 = pts[i - 1]
+            const p1 = pts[i]
+            const life = Math.max(0, 1 - p1.age / maxAge)
+            if (life <= 0.01) continue
+            // Soft outer white glow
+            ctx.globalAlpha = g.alpha * life * (dark ? 0.36 : 0.42)
+            ctx.strokeStyle = dark ? '#ffffff' : '#bfe0ff'
+            ctx.lineWidth = Math.max(1.2, life * 5.8)
+            ctx.beginPath()
+            ctx.moveTo(p0.x, p0.y)
+            ctx.lineTo(p1.x, p1.y)
+            ctx.stroke()
+
+            // Crisp pure white core streak
+            ctx.globalAlpha = g.alpha * life * (dark ? 0.88 : 0.92)
+            ctx.strokeStyle = '#ffffff'
+            ctx.lineWidth = Math.max(0.7, life * 2.5)
+            ctx.beginPath()
+            ctx.moveTo(p0.x, p0.y)
+            ctx.lineTo(p1.x, p1.y)
+            ctx.stroke()
+          }
+          ctx.restore()
         }
-        ctx.restore()
       }
 
       // 2. RPG loot pillar beam rises smoothly right after the gift lands & settles
