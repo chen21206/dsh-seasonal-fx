@@ -43,6 +43,8 @@ export interface SeasonalPrefs {
   leafScale: number
   /** Enable symmetric top-right & bottom-left corner frost/theme accents inside the composer card. */
   cornerDecor: boolean
+  /** Enable seasonal scene props (e.g. snowman, Christmas tree & gift boxes for snow). */
+  sceneProps: boolean
   city: string
   weatherEnabled: boolean
   /** Optional global expiration date (YYYY-MM-DD). Auto effects stop after this date. */

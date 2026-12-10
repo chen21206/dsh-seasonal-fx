@@ -222,14 +222,24 @@ export function createSeasonalControl(store: SeasonalFxStore) {
             <div className="dsh-sfx-section">
               <div className="dsh-sfx-label-row">
                 <span>粒子密度</span>
-                <label className="dsh-sfx-switch">
-                  <input
-                    type="checkbox"
-                    checked={snap.prefs.cornerDecor}
-                    onChange={(e) => store.updatePrefs({ cornerDecor: e.target.checked })}
-                  />
-                  对角美化
-                </label>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                  <label className="dsh-sfx-switch">
+                    <input
+                      type="checkbox"
+                      checked={snap.prefs.sceneProps ?? true}
+                      onChange={(e) => store.updatePrefs({ sceneProps: e.target.checked })}
+                    />
+                    装饰物品
+                  </label>
+                  <label className="dsh-sfx-switch">
+                    <input
+                      type="checkbox"
+                      checked={snap.prefs.cornerDecor}
+                      onChange={(e) => store.updatePrefs({ cornerDecor: e.target.checked })}
+                    />
+                    对角美化
+                  </label>
+                </div>
               </div>
               <div className="dsh-sfx-pills">
                 {DENSITY_OPTIONS.map((opt) => (

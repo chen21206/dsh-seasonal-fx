@@ -60,6 +60,7 @@ export const DEFAULT_PREFS: SeasonalPrefs = {
   growthSpeed: 'slow',
   leafScale: 1,
   cornerDecor: true,
+  sceneProps: true,
   city: '',
   weatherEnabled: true,
   expiresAt: '',

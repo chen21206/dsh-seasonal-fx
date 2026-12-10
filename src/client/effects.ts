@@ -1,3 +1,4 @@
+import { renderSceneProps } from './sceneProps'
 import type { DensityLevel, EffectKind, GrowthSpeed } from './types'
 
 export interface EffectRenderOptions {
@@ -5,6 +6,7 @@ export interface EffectRenderOptions {
   density: DensityLevel
   growthSpeed: GrowthSpeed
   leafScale: number
+  sceneProps?: boolean
   dark: boolean
   nightBoost: boolean
   windFactor: number
@@ -1536,6 +1538,15 @@ export class SeasonalParticleEngine {
     const { effect, dark, nightBoost } = this.options
 
     this.renderAccumulation(ctx)
+
+    if (effect === 'snow' && this.options.sceneProps !== false) {
+      renderSceneProps(ctx, {
+        width: this.width,
+        elapsed: this.elapsed,
+        dark,
+        surfaceY: (x) => this.platformY(x) - (this.cornerTaper(x) > 0 ? this.samplePileAt(x) : 0),
+      })
+    }
 
     for (const p of this.particles) {
       if (effect === 'snow') {
