@@ -13,6 +13,7 @@ export interface EffectRenderOptions {
   growthSpeed: GrowthSpeed
   leafScale: number
   sceneProps?: boolean
+  lootBeams?: boolean
   dark: boolean
   nightBoost: boolean
   windFactor: number
@@ -109,8 +110,8 @@ const MAX_BURST_GIFTS = 24
 
 function rollLootRarity(): LootRarity {
   const r = Math.random()
-  if (r < 0.45) return 'blue' // 45%
-  if (r < 0.85) return 'purple' // 40%
+  if (r < 0.6) return 'blue' // 60%
+  if (r < 0.85) return 'purple' // 25%
   if (r < 0.95) return 'gold' // 10%
   if (r < 0.99) return 'red' // 4%
   return 'rainbow' // 1%
@@ -1815,7 +1816,7 @@ export class SeasonalParticleEngine {
       }
 
       // 2. RPG loot pillar beam rises smoothly right after the gift lands & settles
-      if (g.landed && g.alpha > 0.02) {
+      if (this.options.lootBeams !== false && g.landed && g.alpha > 0.02) {
         const riseT = Math.min(1, g.restElapsed / 0.22)
         const riseEase = 1 - Math.pow(1 - riseT, 3)
         const pulse = 0.84 + 0.16 * Math.sin(this.elapsed * 5.8 + g.sparklePhase)

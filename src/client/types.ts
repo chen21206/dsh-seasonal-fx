@@ -45,6 +45,8 @@ export interface SeasonalPrefs {
   cornerDecor: boolean
   /** Enable seasonal scene props (e.g. snowman, Christmas tree & gift boxes for snow). */
   sceneProps: boolean
+  /** Enable RPG loot pillar beams when burst gifts land. */
+  lootBeams: boolean
   city: string
   weatherEnabled: boolean
   /** Optional global expiration date (YYYY-MM-DD). Auto effects stop after this date. */

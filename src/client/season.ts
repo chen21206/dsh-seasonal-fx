@@ -61,6 +61,7 @@ export const DEFAULT_PREFS: SeasonalPrefs = {
   leafScale: 1,
   cornerDecor: true,
   sceneProps: true,
+  lootBeams: true,
   city: '',
   weatherEnabled: true,
   expiresAt: '',

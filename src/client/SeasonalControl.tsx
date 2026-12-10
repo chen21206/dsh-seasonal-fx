@@ -222,7 +222,7 @@ export function createSeasonalControl(store: SeasonalFxStore) {
             <div className="dsh-sfx-section">
               <div className="dsh-sfx-label-row">
                 <span>粒子密度</span>
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <label className="dsh-sfx-switch">
                     <input
                       type="checkbox"
@@ -230,6 +230,14 @@ export function createSeasonalControl(store: SeasonalFxStore) {
                       onChange={(e) => store.updatePrefs({ sceneProps: e.target.checked })}
                     />
                     装饰物品
+                  </label>
+                  <label className="dsh-sfx-switch">
+                    <input
+                      type="checkbox"
+                      checked={snap.prefs.lootBeams ?? true}
+                      onChange={(e) => store.updatePrefs({ lootBeams: e.target.checked })}
+                    />
+                    掉宝光柱
                   </label>
                   <label className="dsh-sfx-switch">
                     <input
