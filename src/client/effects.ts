@@ -1,4 +1,10 @@
-import { renderSceneProps } from './sceneProps'
+import {
+  BURST_GIFT_PALETTES,
+  drawGiftBoxSprite,
+  getChristmasTreeLayout,
+  renderSceneProps,
+  type GiftBoxPalette,
+} from './sceneProps'
 import type { DensityLevel, EffectKind, GrowthSpeed } from './types'
 
 export interface EffectRenderOptions {
@@ -74,6 +80,29 @@ interface GrassBlade {
   tone: number
 }
 
+interface BurstGift {
+  x: number
+  y: number
+  vx: number
+  vy: number
+  w: number
+  h: number
+  rotation: number
+  targetRotation: number
+  spin: number
+  palette: GiftBoxPalette
+  bouncesLeft: number
+  landed: boolean
+  sinkOffset: number
+  restElapsed: number
+  stayDuration: number
+  fadeDuration: number
+  alpha: number
+  sparklePhase: number
+}
+
+const MAX_BURST_GIFTS = 24
+
 const DENSITY_MULTIPLIER: Record<DensityLevel, number> = {
   low: 0.55,
   medium: 1,
@@ -135,6 +164,8 @@ export class SeasonalParticleEngine {
   private splashes: Splash[] = []
   private settled: SettledItem[] = []
   private grassBlades: GrassBlade[] = []
+  private burstGifts: BurstGift[] = []
+  private treeShakeElapsed: number | null = null
   private grassStopRatio = 0.38 // randomly chosen in 0.30..0.45
   private grassGrowthStopped = false
   private grassIdleClock = 0
@@ -174,6 +205,8 @@ export class SeasonalParticleEngine {
     this.options = next
     if (effectChanged) {
       this.splashes = []
+      this.burstGifts = []
+      this.treeShakeElapsed = null
       this.resetAccumulation(false)
       this.rebuild()
       return
@@ -219,6 +252,81 @@ export class SeasonalParticleEngine {
       }
     }
     this.clearing = true
+  }
+
+  /**
+   * Clicking the Christmas tree triggers a damped shake and bursts 3–5 loot-style gift boxes
+   * outward in arcs. Thin snow lets them bounce 1–2 times; thick snow (>= 50% cap) cushions them softly.
+   */
+  triggerTreeBurst(): void {
+    if (this.options.effect !== 'snow' || this.options.sceneProps === false) return
+    const tree = getChristmasTreeLayout(this.width)
+    if (!tree.visible) return
+
+    this.treeShakeElapsed = 0
+
+    const treeBaseY = this.platformY(tree.x) - (this.cornerTaper(tree.x) > 0 ? this.samplePileAt(tree.x) : 0)
+    const originY = treeBaseY - 34 * tree.scale
+    const giftCount = 3 + Math.floor(Math.random() * 3) // 3–5 gifts
+
+    // Spread launch velocities across distinct horizontal lanes so boxes fan out like RPG loot drops
+    const lanes: number[] = []
+    for (let i = 0; i < giftCount; i++) {
+      const t = giftCount === 1 ? 0.5 : i / (giftCount - 1)
+      // Favor left-upward & upward-right spread so boxes stay visible on the composer top edge
+      const vxBase = -195 + t * 285
+      lanes.push(vxBase + rand(-22, 22))
+    }
+
+    for (let i = 0; i < giftCount; i++) {
+      const w = rand(7.8, 10.6) * tree.scale
+      const h = rand(6.8, 9.2) * tree.scale
+      const vx = lanes[i]
+      const vy = rand(-225, -148)
+      this.burstGifts.push({
+        x: tree.x + rand(-9, 9) * tree.scale,
+        y: originY + rand(-14, 6) * tree.scale,
+        vx,
+        vy,
+        w,
+        h,
+        rotation: rand(-0.4, 0.4),
+        targetRotation: rand(-0.1, 0.1),
+        spin: (vx < 0 ? -1 : 1) * rand(4.5, 9.5),
+        palette: pick(BURST_GIFT_PALETTES),
+        bouncesLeft: Math.random() < 0.5 ? 1 : 2,
+        landed: false,
+        sinkOffset: 0,
+        restElapsed: 0,
+        stayDuration: rand(1.0, 2.0),
+        fadeDuration: 0.42,
+        alpha: 1,
+        sparklePhase: rand(0, Math.PI * 2),
+      })
+    }
+
+    while (this.burstGifts.length > MAX_BURST_GIFTS) {
+      this.burstGifts.shift()
+    }
+
+    // Shake loose a crisp puff of snow & golden tree sparkles
+    this.spawnSnowPuff(tree.x, originY - 6 * tree.scale, 8, true)
+  }
+
+  private spawnSnowPuff(x: number, y: number, count: number, withGold = false): void {
+    for (let i = 0; i < count; i++) {
+      const p = this.spawn(false)
+      p.x = x + rand(-12, 12)
+      p.y = y + rand(-6, 4)
+      p.vx = rand(-72, 72)
+      p.vy = rand(-95, -26)
+      p.size = rand(1.4, 2.6)
+      p.color = withGold && i % 3 === 0 ? '#ffe082' : this.options.dark ? '#f0f8ff' : '#d8ebff'
+      p.burst = true
+      p.life = 0
+      p.maxLife = rand(0.45, 0.85)
+      this.particles.push(p)
+    }
   }
 
   /**
@@ -1146,6 +1254,90 @@ export class SeasonalParticleEngine {
         this.splashes.splice(i, 1)
       }
     }
+
+    this.stepTreeBurst(clampedDt)
+  }
+
+  private stepTreeBurst(dt: number): void {
+    if (this.treeShakeElapsed !== null) {
+      this.treeShakeElapsed += dt
+      if (this.treeShakeElapsed >= 0.72) {
+        this.treeShakeElapsed = null
+      }
+    }
+
+    if (this.burstGifts.length === 0) return
+
+    const inset = this.getEdgeInset()
+    const thickSnowThreshold = HARD_CAP.snow * 0.5
+
+    for (let i = this.burstGifts.length - 1; i >= 0; i--) {
+      const g = this.burstGifts[i]
+      const minX = inset + g.w * 0.65
+      const maxX = Math.max(minX, this.width - inset - g.w * 0.65)
+      const localSnow = this.cornerTaper(g.x) > 0 ? this.samplePileAt(g.x) : 0
+      const groundY = this.platformY(g.x) - localSnow + 0.5
+
+      if (!g.landed) {
+        g.vy += 460 * dt
+        g.x += g.vx * dt
+        g.y += g.vy * dt
+        g.rotation += g.spin * dt
+
+        if (g.x < minX) {
+          g.x = minX
+          g.vx = Math.abs(g.vx) * 0.55
+        } else if (g.x > maxX) {
+          g.x = maxX
+          g.vx = -Math.abs(g.vx) * 0.55
+        }
+
+        const landSnow = this.cornerTaper(g.x) > 0 ? this.samplePileAt(g.x) : 0
+        const landY = this.platformY(g.x) - landSnow + 0.5
+
+        if (g.vy > 0 && g.y >= landY) {
+          // Thick snow (>= 50% of snow cap) cushions the gift completely with zero bounce
+          if (landSnow >= thickSnowThreshold) {
+            g.landed = true
+            g.bouncesLeft = 0
+            g.vx = 0
+            g.vy = 0
+            g.spin = 0
+            g.sinkOffset = Math.min(2.2, landSnow * 0.25)
+            g.y = landY + g.sinkOffset
+            g.targetRotation = Math.max(-0.16, Math.min(0.16, Math.sin(g.rotation) * 0.14))
+            this.spawnSnowPuff(g.x, landY, 3, false)
+          } else if (g.bouncesLeft > 0 && Math.abs(g.vy) > 42) {
+            // Crisp loot-drop bounce (1–2 bounces on thin snow)
+            g.y = landY
+            g.vy = -g.vy * (g.bouncesLeft === 2 ? 0.44 : 0.34)
+            g.vx *= 0.56
+            g.spin *= 0.45
+            g.bouncesLeft -= 1
+            this.spawnSnowPuff(g.x, landY, 2, false)
+          } else {
+            g.landed = true
+            g.vx = 0
+            g.vy = 0
+            g.spin = 0
+            g.y = landY
+            g.targetRotation = Math.max(-0.14, Math.min(0.14, Math.sin(g.rotation) * 0.12))
+          }
+        }
+      } else {
+        // Stay settled on top of the live snow surface for 1–2s, then softly fade away
+        g.y = groundY + g.sinkOffset
+        g.rotation += (g.targetRotation - g.rotation) * Math.min(1, 14 * dt)
+        g.restElapsed += dt
+        if (g.restElapsed > g.stayDuration) {
+          const fadeProgress = (g.restElapsed - g.stayDuration) / g.fadeDuration
+          g.alpha = Math.max(0, 1 - fadeProgress)
+          if (g.alpha <= 0.01) {
+            this.burstGifts.splice(i, 1)
+          }
+        }
+      }
+    }
   }
 
   private drawLeafShape(
@@ -1533,6 +1725,39 @@ export class SeasonalParticleEngine {
     }
   }
 
+  private renderBurstGifts(ctx: CanvasRenderingContext2D, dark: boolean): void {
+    if (this.burstGifts.length === 0) return
+
+    for (const g of this.burstGifts) {
+      ctx.save()
+      ctx.globalAlpha = g.alpha
+      ctx.translate(g.x, g.y)
+
+      // Subtle RPG loot-drop shimmer glow while resting on the snow
+      if (g.landed && g.alpha > 0.25) {
+        const pulse = 0.55 + 0.45 * Math.sin(this.elapsed * 6.5 + g.sparklePhase)
+        const glowR = Math.max(g.w, g.h) * 0.95
+        const glow = ctx.createRadialGradient(0, -g.h * 0.55, 0, 0, -g.h * 0.55, glowR)
+        glow.addColorStop(0, dark ? 'rgba(255, 236, 158, 0.42)' : 'rgba(255, 214, 102, 0.32)')
+        glow.addColorStop(1, 'rgba(255, 236, 158, 0)')
+        ctx.save()
+        ctx.globalAlpha = g.alpha * pulse
+        ctx.fillStyle = glow
+        ctx.beginPath()
+        ctx.arc(0, -g.h * 0.55, glowR, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.restore()
+      }
+
+      // Rotate around box center so spinning in mid-air looks natural
+      ctx.translate(0, -g.h * 0.5)
+      ctx.rotate(g.rotation)
+      ctx.translate(0, g.h * 0.5)
+      drawGiftBoxSprite(ctx, g.w, g.h, g.palette, dark, g.landed)
+      ctx.restore()
+    }
+  }
+
   render(ctx: CanvasRenderingContext2D): void {
     ctx.clearRect(0, 0, this.width, this.height)
     const { effect, dark, nightBoost } = this.options
@@ -1545,7 +1770,9 @@ export class SeasonalParticleEngine {
         elapsed: this.elapsed,
         dark,
         surfaceY: (x) => this.platformY(x) - (this.cornerTaper(x) > 0 ? this.samplePileAt(x) : 0),
+        treeShakeElapsed: this.treeShakeElapsed,
       })
+      this.renderBurstGifts(ctx, dark)
     }
 
     for (const p of this.particles) {

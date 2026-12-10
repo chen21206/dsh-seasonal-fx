@@ -3,6 +3,30 @@ export interface ScenePropsRenderContext {
   elapsed: number
   dark: boolean
   surfaceY: (x: number) => number
+  /** Seconds elapsed since the tree was clicked (null when idle). */
+  treeShakeElapsed?: number | null
+}
+
+export interface ChristmasTreeLayout {
+  visible: boolean
+  scale: number
+  x: number
+  hitWidth: number
+  hitHeight: number
+}
+
+export function getChristmasTreeLayout(width: number): ChristmasTreeLayout {
+  if (width < 220) {
+    return { visible: false, scale: 1, x: width - 54, hitWidth: 44, hitHeight: 70 }
+  }
+  const scale = width < 340 ? 0.84 : 1
+  return {
+    visible: true,
+    scale,
+    x: width - 54 * scale,
+    hitWidth: Math.round(46 * scale),
+    hitHeight: Math.round(72 * scale),
+  }
 }
 
 function drawStar(
@@ -26,14 +50,14 @@ function drawStar(
 }
 
 export function renderSceneProps(ctx: CanvasRenderingContext2D, rc: ScenePropsRenderContext): void {
-  if (rc.width < 220) return
+  const tree = getChristmasTreeLayout(rc.width)
+  if (!tree.visible) return
 
-  const scale = rc.width < 340 ? 0.84 : 1
-  const treeX = rc.width - 54 * scale
+  const { scale, x: treeX } = tree
   const snowmanX = rc.width - 102 * scale
   const treeBaseY = rc.surfaceY(treeX) + 0.5
 
-  drawChristmasTree(ctx, treeX, treeBaseY, scale, rc.elapsed, rc.dark)
+  drawChristmasTree(ctx, treeX, treeBaseY, scale, rc.elapsed, rc.dark, rc.treeShakeElapsed ?? null)
   drawGiftBoxes(ctx, treeX, treeBaseY, scale, rc.dark)
   drawSnowman(ctx, snowmanX, rc.surfaceY(snowmanX) + 0.5, scale, rc.elapsed, rc.dark)
 }
@@ -45,10 +69,23 @@ function drawChristmasTree(
   scale: number,
   elapsed: number,
   dark: boolean,
+  shakeElapsed: number | null,
 ): void {
   ctx.save()
   ctx.translate(x, baseY)
-  ctx.scale(scale, scale)
+  let scaleX = scale
+  let scaleY = scale
+  let shakeAngle = 0
+  if (shakeElapsed !== null && shakeElapsed >= 0 && shakeElapsed < 0.72) {
+    const decay = Math.exp(-shakeElapsed * 5.8)
+    shakeAngle = Math.sin(shakeElapsed * 44) * 0.16 * decay
+    // Subtle arcade squash-and-stretch impulse right on hit
+    const squash = Math.sin(shakeElapsed * 28) * 0.1 * Math.exp(-shakeElapsed * 7.5)
+    scaleX = scale * (1 + squash)
+    scaleY = scale * (1 - squash * 0.85)
+  }
+  ctx.rotate(shakeAngle)
+  ctx.scale(scaleX, scaleY)
 
   // Soft ground contact shadow
   ctx.fillStyle = dark ? 'rgba(6, 12, 22, 0.42)' : 'rgba(52, 82, 118, 0.22)'
@@ -212,6 +249,73 @@ function drawChristmasTree(
   ctx.restore()
 }
 
+export interface GiftBoxPalette {
+  body: string
+  lid: string
+  ribbon: string
+}
+
+export const BURST_GIFT_PALETTES: readonly GiftBoxPalette[] = [
+  { body: '#d64550', lid: '#eb5f6a', ribbon: '#ffd966' },
+  { body: '#2f855a', lid: '#42a170', ribbon: '#ff6b6b' },
+  { body: '#3b82c4', lid: '#549ce0', ribbon: '#f8fafc' },
+  { body: '#e6a23c', lid: '#f5bc62', ribbon: '#d64550' },
+  { body: '#d96b98', lid: '#ed85b0', ribbon: '#fff1b8' },
+  { body: '#7c5cbf', lid: '#9676d8', ribbon: '#fde68a' },
+]
+
+/** Draws a single gift box anchored at its bottom-center (0, 0). */
+export function drawGiftBoxSprite(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  palette: GiftBoxPalette,
+  dark: boolean,
+  withShadow = true,
+): void {
+  const left = -w / 2
+  const top = -h
+
+  if (withShadow) {
+    ctx.fillStyle = dark ? 'rgba(6, 10, 18, 0.42)' : 'rgba(42, 66, 98, 0.22)'
+    ctx.beginPath()
+    ctx.ellipse(0, -0.4, w * 0.58, 1.8, 0, 0, Math.PI * 2)
+    ctx.fill()
+  }
+
+  // Box body
+  ctx.fillStyle = palette.body
+  ctx.beginPath()
+  ctx.roundRect(left, top + 2.2, w, h - 2.2, 1.3)
+  ctx.fill()
+
+  // Box lid (slightly wider)
+  ctx.fillStyle = palette.lid
+  ctx.beginPath()
+  ctx.roundRect(left - 0.8, top, w + 1.6, 3.0, 1.1)
+  ctx.fill()
+
+  // Subtle crisp border
+  ctx.strokeStyle = dark ? 'rgba(15, 20, 30, 0.4)' : 'rgba(50, 62, 80, 0.22)'
+  ctx.lineWidth = 0.65
+  ctx.strokeRect(left + 0.2, top + 2.5, w - 0.4, h - 2.7)
+
+  // Vertical & horizontal ribbon
+  ctx.fillStyle = palette.ribbon
+  ctx.fillRect(-1.1, top, 2.2, h)
+  ctx.fillRect(left, top + h * 0.54, w, 1.5)
+
+  // Cute twin ribbon bow loops on top
+  ctx.strokeStyle = palette.ribbon
+  ctx.lineWidth = 1.25
+  ctx.beginPath()
+  ctx.ellipse(-2.1, top - 1.1, 2.1, 1.15, -0.35, 0, Math.PI * 2)
+  ctx.stroke()
+  ctx.beginPath()
+  ctx.ellipse(2.1, top - 1.1, 2.1, 1.15, 0.35, 0, Math.PI * 2)
+  ctx.stroke()
+}
+
 function drawGiftBoxes(
   ctx: CanvasRenderingContext2D,
   treeX: number,
@@ -237,46 +341,10 @@ function drawGiftBoxes(
   ctx.scale(scale, scale)
 
   for (const box of boxes) {
-    const left = box.dx - box.w / 2
-    const top = -box.h
-
-    // Ground shadow
-    ctx.fillStyle = dark ? 'rgba(6, 10, 18, 0.42)' : 'rgba(42, 66, 98, 0.22)'
-    ctx.beginPath()
-    ctx.ellipse(box.dx, -0.4, box.w * 0.58, 1.8, 0, 0, Math.PI * 2)
-    ctx.fill()
-
-    // Box body
-    ctx.fillStyle = box.body
-    ctx.beginPath()
-    ctx.roundRect(left, top + 2.2, box.w, box.h - 2.2, 1.3)
-    ctx.fill()
-
-    // Box lid (slightly wider)
-    ctx.fillStyle = box.lid
-    ctx.beginPath()
-    ctx.roundRect(left - 0.8, top, box.w + 1.6, 3.0, 1.1)
-    ctx.fill()
-
-    // Subtle crisp border
-    ctx.strokeStyle = dark ? 'rgba(15, 20, 30, 0.4)' : 'rgba(50, 62, 80, 0.22)'
-    ctx.lineWidth = 0.65
-    ctx.strokeRect(left + 0.2, top + 2.5, box.w - 0.4, box.h - 2.7)
-
-    // Vertical & horizontal ribbon
-    ctx.fillStyle = box.ribbon
-    ctx.fillRect(box.dx - 1.1, top, 2.2, box.h)
-    ctx.fillRect(left, top + box.h * 0.54, box.w, 1.5)
-
-    // Cute twin ribbon bow loops on top
-    ctx.strokeStyle = box.ribbon
-    ctx.lineWidth = 1.25
-    ctx.beginPath()
-    ctx.ellipse(box.dx - 2.1, top - 1.1, 2.1, 1.15, -0.35, 0, Math.PI * 2)
-    ctx.stroke()
-    ctx.beginPath()
-    ctx.ellipse(box.dx + 2.1, top - 1.1, 2.1, 1.15, 0.35, 0, Math.PI * 2)
-    ctx.stroke()
+    ctx.save()
+    ctx.translate(box.dx, 0)
+    drawGiftBoxSprite(ctx, box.w, box.h, box, dark, true)
+    ctx.restore()
   }
 
   ctx.restore()

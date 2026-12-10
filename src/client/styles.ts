@@ -21,6 +21,18 @@ const CSS_TEXT = `
   pointer-events: none;
 }
 
+.dsh-sfx-tree-hitbox {
+  position: absolute;
+  pointer-events: auto;
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  outline: none;
+  z-index: 3;
+}
+
 .dsh-sfx-corners-wrap {
   position: absolute;
   top: 0;

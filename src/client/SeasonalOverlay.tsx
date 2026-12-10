@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ComposerCornerDecor } from './ComposerCornerDecor'
 import { SeasonalParticleEngine } from './effects'
+import { getChristmasTreeLayout } from './sceneProps'
 import type { SeasonalFxStore } from './store'
 
 function readDarkTheme(): boolean {
@@ -65,6 +66,7 @@ export function createSeasonalOverlay(store: SeasonalFxStore) {
       radius: 16,
       cornerExponent: 2,
     })
+    const [stageWidth, setStageWidth] = useState<number>(640)
     const [dark, setDark] = useState<boolean>(readDarkTheme)
     const [reducedMotion, setReducedMotion] = useState<boolean>(readReducedMotion)
 
@@ -218,6 +220,7 @@ export function createSeasonalOverlay(store: SeasonalFxStore) {
         const rect = stage.getBoundingClientRect()
         const width = Math.max(120, Math.round(rect.width))
         const height = Math.max(60, Math.round(rect.height))
+        setStageWidth((prev) => (prev === width ? prev : width))
         const dpr = Math.min(window.devicePixelRatio || 1, 2)
         canvas.width = Math.round(width * dpr)
         canvas.height = Math.round(height * dpr)
@@ -268,17 +271,34 @@ export function createSeasonalOverlay(store: SeasonalFxStore) {
 
     if (!activeEffect || reducedMotion) return null
 
+    const showTreeHitbox = activeEffect === 'snow' && (snap.prefs.sceneProps ?? true)
+    const treeLayout = showTreeHitbox ? getChristmasTreeLayout(stageWidth) : null
+
     return (
       <>
         <div
           ref={stageRef}
           className="dsh-sfx-stage"
           style={{ bottom: `calc(100% - ${cardMetrics.radius}px)` }}
-          aria-hidden="true"
           data-seasonal-effect={activeEffect}
           data-seasonal-source={snap.resolved.source}
         >
-          <canvas ref={canvasRef} className="dsh-sfx-canvas" />
+          <canvas ref={canvasRef} className="dsh-sfx-canvas" aria-hidden="true" />
+          {treeLayout?.visible && (
+            <button
+              type="button"
+              className="dsh-sfx-tree-hitbox"
+              title="点一点圣诞树"
+              aria-label="点击圣诞树撒出小礼物"
+              style={{
+                left: Math.round(treeLayout.x - treeLayout.hitWidth / 2),
+                bottom: cardMetrics.radius,
+                width: treeLayout.hitWidth,
+                height: treeLayout.hitHeight,
+              }}
+              onClick={() => engineRef.current?.triggerTreeBurst()}
+            />
+          )}
         </div>
         {snap.prefs.cornerDecor && (
           <div
