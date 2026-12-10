@@ -1788,7 +1788,7 @@ export class SeasonalParticleEngine {
     if (this.burstGifts.length === 0) return
 
     for (const g of this.burstGifts) {
-      // 1. Airborne comet trail (color-tinted by rarity)
+      // 1. Clean simple white airborne comet trail (keeps rarity a surprise until landing)
       if (g.trail.length >= 2) {
         ctx.save()
         ctx.lineCap = 'round'
@@ -1798,14 +1798,9 @@ export class SeasonalParticleEngine {
           const p0 = g.trail[i - 1]
           const p1 = g.trail[i]
           const t = i / (len - 1) // 0 at tail, 1 at head
-          const width = Math.max(0.8, t * g.w * 0.42)
-          ctx.globalAlpha = g.alpha * t * t * (dark ? 0.65 : 0.5)
-          if (g.rarity === 'rainbow') {
-            const hue = (this.elapsed * 220 + i * 28 + g.sparklePhase * 50) % 360
-            ctx.strokeStyle = `hsla(${hue}, 95%, 68%, 0.92)`
-          } else {
-            ctx.strokeStyle = RARITY_BEAM_STYLE[g.rarity].trail
-          }
+          const width = Math.max(0.7, t * g.w * 0.34)
+          ctx.globalAlpha = g.alpha * t * t * (dark ? 0.58 : 0.65)
+          ctx.strokeStyle = dark ? 'rgba(255, 255, 255, 0.92)' : 'rgba(248, 252, 255, 0.95)'
           ctx.lineWidth = width
           ctx.beginPath()
           ctx.moveTo(p0.x, p0.y)
