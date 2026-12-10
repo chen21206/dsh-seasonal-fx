@@ -80,6 +80,8 @@ interface GrassBlade {
   tone: number
 }
 
+type LootRarity = 'blue' | 'purple' | 'gold' | 'red' | 'rainbow'
+
 interface BurstGift {
   x: number
   y: number
@@ -91,6 +93,8 @@ interface BurstGift {
   targetRotation: number
   spin: number
   palette: GiftBoxPalette
+  rarity: LootRarity
+  trail: Array<{ x: number; y: number }>
   bouncesLeft: number
   landed: boolean
   sinkOffset: number
@@ -102,6 +106,53 @@ interface BurstGift {
 }
 
 const MAX_BURST_GIFTS = 24
+
+function rollLootRarity(): LootRarity {
+  const r = Math.random()
+  if (r < 0.45) return 'blue' // 45%
+  if (r < 0.85) return 'purple' // 40%
+  if (r < 0.95) return 'gold' // 10%
+  if (r < 0.99) return 'red' // 4%
+  return 'rainbow' // 1%
+}
+
+const RARITY_BEAM_STYLE: Record<
+  Exclude<LootRarity, 'rainbow'>,
+  { core: string; mid: string; glow: string; trail: string; height: number; width: number }
+> = {
+  blue: {
+    core: 'rgba(219, 244, 255, 0.92)',
+    mid: 'rgba(56, 189, 248, 0.56)',
+    glow: 'rgba(56, 189, 248, 0)',
+    trail: 'rgba(96, 195, 255, 0.78)',
+    height: 48,
+    width: 7.5,
+  },
+  purple: {
+    core: 'rgba(245, 224, 255, 0.94)',
+    mid: 'rgba(192, 132, 252, 0.62)',
+    glow: 'rgba(168, 85, 247, 0)',
+    trail: 'rgba(196, 136, 255, 0.82)',
+    height: 60,
+    width: 9,
+  },
+  gold: {
+    core: 'rgba(255, 251, 220, 0.98)',
+    mid: 'rgba(251, 191, 36, 0.72)',
+    glow: 'rgba(245, 158, 11, 0)',
+    trail: 'rgba(253, 212, 82, 0.88)',
+    height: 74,
+    width: 11,
+  },
+  red: {
+    core: 'rgba(255, 234, 234, 0.98)',
+    mid: 'rgba(248, 113, 113, 0.76)',
+    glow: 'rgba(239, 68, 68, 0)',
+    trail: 'rgba(251, 113, 133, 0.9)',
+    height: 84,
+    width: 12.5,
+  },
+}
 
 const DENSITY_MULTIPLIER: Record<DensityLevel, number> = {
   low: 0.55,
@@ -294,6 +345,8 @@ export class SeasonalParticleEngine {
         targetRotation: rand(-0.1, 0.1),
         spin: (vx < 0 ? -1 : 1) * rand(4.5, 9.5),
         palette: pick(BURST_GIFT_PALETTES),
+        rarity: rollLootRarity(),
+        trail: [],
         bouncesLeft: Math.random() < 0.5 ? 1 : 2,
         landed: false,
         sinkOffset: 0,
@@ -1279,6 +1332,9 @@ export class SeasonalParticleEngine {
       const groundY = this.platformY(g.x) - localSnow + 0.5
 
       if (!g.landed) {
+        g.trail.push({ x: g.x, y: g.y - g.h * 0.5 })
+        if (g.trail.length > 10) g.trail.shift()
+
         g.vy += 460 * dt
         g.x += g.vx * dt
         g.y += g.vy * dt
@@ -1325,6 +1381,8 @@ export class SeasonalParticleEngine {
           }
         }
       } else {
+        // Shrink remaining airborne trail quickly after landing
+        if (g.trail.length > 0) g.trail.shift()
         // Stay settled on top of the live snow surface for 1–2s, then softly fade away
         g.y = groundY + g.sinkOffset
         g.rotation += (g.targetRotation - g.rotation) * Math.min(1, 14 * dt)
@@ -1729,27 +1787,121 @@ export class SeasonalParticleEngine {
     if (this.burstGifts.length === 0) return
 
     for (const g of this.burstGifts) {
-      ctx.save()
-      ctx.globalAlpha = g.alpha
-      ctx.translate(g.x, g.y)
-
-      // Subtle RPG loot-drop shimmer glow while resting on the snow
-      if (g.landed && g.alpha > 0.25) {
-        const pulse = 0.55 + 0.45 * Math.sin(this.elapsed * 6.5 + g.sparklePhase)
-        const glowR = Math.max(g.w, g.h) * 0.95
-        const glow = ctx.createRadialGradient(0, -g.h * 0.55, 0, 0, -g.h * 0.55, glowR)
-        glow.addColorStop(0, dark ? 'rgba(255, 236, 158, 0.42)' : 'rgba(255, 214, 102, 0.32)')
-        glow.addColorStop(1, 'rgba(255, 236, 158, 0)')
+      // 1. Airborne comet trail (color-tinted by rarity)
+      if (g.trail.length >= 2) {
         ctx.save()
-        ctx.globalAlpha = g.alpha * pulse
-        ctx.fillStyle = glow
-        ctx.beginPath()
-        ctx.arc(0, -g.h * 0.55, glowR, 0, Math.PI * 2)
-        ctx.fill()
+        ctx.lineCap = 'round'
+        ctx.lineJoin = 'round'
+        const len = g.trail.length
+        for (let i = 1; i < len; i++) {
+          const p0 = g.trail[i - 1]
+          const p1 = g.trail[i]
+          const t = i / (len - 1) // 0 at tail, 1 at head
+          const width = Math.max(0.8, t * g.w * 0.42)
+          ctx.globalAlpha = g.alpha * t * t * (dark ? 0.65 : 0.5)
+          if (g.rarity === 'rainbow') {
+            const hue = (this.elapsed * 220 + i * 28 + g.sparklePhase * 50) % 360
+            ctx.strokeStyle = `hsla(${hue}, 95%, 68%, 0.92)`
+          } else {
+            ctx.strokeStyle = RARITY_BEAM_STYLE[g.rarity].trail
+          }
+          ctx.lineWidth = width
+          ctx.beginPath()
+          ctx.moveTo(p0.x, p0.y)
+          ctx.lineTo(p1.x, p1.y)
+          ctx.stroke()
+        }
         ctx.restore()
       }
 
-      // Rotate around box center so spinning in mid-air looks natural
+      // 2. RPG loot pillar beam rises smoothly right after the gift lands & settles
+      if (g.landed && g.alpha > 0.02) {
+        const riseT = Math.min(1, g.restElapsed / 0.22)
+        const riseEase = 1 - Math.pow(1 - riseT, 3)
+        const pulse = 0.84 + 0.16 * Math.sin(this.elapsed * 5.8 + g.sparklePhase)
+        const isRainbow = g.rarity === 'rainbow'
+        const baseStyle = g.rarity === 'rainbow' ? null : RARITY_BEAM_STYLE[g.rarity]
+        const beamH = (isRainbow ? 92 : baseStyle!.height) * riseEase
+        const beamW = isRainbow ? 14 : baseStyle!.width
+        const baseY = g.y - 1
+
+        ctx.save()
+        ctx.globalCompositeOperation = dark ? 'lighter' : 'source-over'
+        ctx.globalAlpha = g.alpha * pulse * (dark ? 0.92 : 0.78)
+
+        // Outer soft vertical light column
+        const outerGrad = ctx.createLinearGradient(g.x, baseY, g.x, baseY - beamH)
+        if (isRainbow) {
+          const shift = (this.elapsed * 160 + g.sparklePhase * 60) % 360
+          outerGrad.addColorStop(0, `hsla(${shift % 360}, 95%, 68%, 0.72)`)
+          outerGrad.addColorStop(0.28, `hsla(${(shift + 72) % 360}, 95%, 66%, 0.54)`)
+          outerGrad.addColorStop(0.56, `hsla(${(shift + 150) % 360}, 95%, 66%, 0.36)`)
+          outerGrad.addColorStop(0.82, `hsla(${(shift + 235) % 360}, 95%, 68%, 0.16)`)
+          outerGrad.addColorStop(1, `hsla(${(shift + 300) % 360}, 95%, 70%, 0)`)
+        } else {
+          outerGrad.addColorStop(0, baseStyle!.mid)
+          outerGrad.addColorStop(0.55, baseStyle!.mid.replace(/[\d.]+\)$/, '0.22)'))
+          outerGrad.addColorStop(1, baseStyle!.glow)
+        }
+        ctx.fillStyle = outerGrad
+        ctx.beginPath()
+        ctx.moveTo(g.x - beamW * 0.55, baseY)
+        ctx.lineTo(g.x - beamW * 0.24, baseY - beamH)
+        ctx.lineTo(g.x + beamW * 0.24, baseY - beamH)
+        ctx.lineTo(g.x + beamW * 0.55, baseY)
+        ctx.closePath()
+        ctx.fill()
+
+        // Bright slender inner core beam
+        const coreW = beamW * 0.24
+        const coreGrad = ctx.createLinearGradient(g.x, baseY, g.x, baseY - beamH * 0.88)
+        coreGrad.addColorStop(0, isRainbow ? 'rgba(255, 255, 255, 0.96)' : baseStyle!.core)
+        coreGrad.addColorStop(0.65, isRainbow ? 'rgba(255, 255, 255, 0.38)' : baseStyle!.mid)
+        coreGrad.addColorStop(1, 'rgba(255, 255, 255, 0)')
+        ctx.fillStyle = coreGrad
+        ctx.fillRect(g.x - coreW * 0.5, baseY - beamH * 0.88, coreW, beamH * 0.88)
+
+        // Base impact flare halo + rising loot motes for epic+ tiers
+        const haloR = beamW * (0.95 + (1 - riseT) * 0.65)
+        const haloGrad = ctx.createRadialGradient(g.x, baseY - 2, 0, g.x, baseY - 2, haloR)
+        if (isRainbow) {
+          const shift = (this.elapsed * 200) % 360
+          haloGrad.addColorStop(0, 'rgba(255, 255, 255, 0.9)')
+          haloGrad.addColorStop(0.45, `hsla(${shift}, 95%, 68%, 0.48)`)
+          haloGrad.addColorStop(1, 'rgba(255, 255, 255, 0)')
+        } else {
+          haloGrad.addColorStop(0, baseStyle!.core)
+          haloGrad.addColorStop(0.45, baseStyle!.mid)
+          haloGrad.addColorStop(1, baseStyle!.glow)
+        }
+        ctx.fillStyle = haloGrad
+        ctx.beginPath()
+        ctx.ellipse(g.x, baseY - 2, haloR, haloR * 0.42, 0, 0, Math.PI * 2)
+        ctx.fill()
+
+        const moteCount =
+          g.rarity === 'rainbow' ? 5 : g.rarity === 'red' || g.rarity === 'gold' ? 3 : g.rarity === 'purple' ? 2 : 0
+        for (let m = 0; m < moteCount; m++) {
+          const cycle = (this.elapsed * 0.95 + g.sparklePhase + m * 0.31) % 1
+          const my = baseY - 4 - cycle * beamH * 0.85
+          const mx = g.x + Math.sin(this.elapsed * 4 + m * 2.1 + g.sparklePhase) * (beamW * 0.34)
+          const moteAlpha = Math.sin(cycle * Math.PI) * g.alpha
+          ctx.globalAlpha = moteAlpha
+          ctx.fillStyle = isRainbow
+            ? `hsl(${(this.elapsed * 240 + m * 70) % 360}, 95%, 74%)`
+            : baseStyle!.core
+          ctx.beginPath()
+          ctx.arc(mx, my, 1.15, 0, Math.PI * 2)
+          ctx.fill()
+        }
+
+        ctx.restore()
+      }
+
+      // 3. Draw the gift box sprite on top of the beam base
+      ctx.save()
+      ctx.globalAlpha = g.alpha
+      ctx.translate(g.x, g.y)
       ctx.translate(0, -g.h * 0.5)
       ctx.rotate(g.rotation)
       ctx.translate(0, g.h * 0.5)
