@@ -4,9 +4,32 @@ import { SeasonalParticleEngine } from './effects'
 import { getChristmasTreeLayout } from './sceneProps'
 import type { SeasonalFxStore } from './store'
 
+function isDarkBackground(bg: string): boolean | null {
+  const m = bg.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/)
+  if (!m) return null
+  const alpha = m[4] !== undefined ? parseFloat(m[4]) : 1
+  if (alpha < 0.1) return null
+  const lum = (0.299 * Number(m[1]) + 0.587 * Number(m[2]) + 0.114 * Number(m[3])) / 255
+  return lum < 0.5
+}
+
 function readDarkTheme(): boolean {
   if (typeof document === 'undefined') return false
-  return document.body.hasAttribute('data-ds-dark-theme')
+  const bodyAttr = document.body?.getAttribute('data-ds-dark-theme')
+  if (bodyAttr !== null) {
+    return bodyAttr !== 'false' && bodyAttr !== '0'
+  }
+  const htmlAttr = document.documentElement?.getAttribute('data-ds-dark-theme')
+  if (htmlAttr !== null) {
+    return htmlAttr !== 'false' && htmlAttr !== '0'
+  }
+  if (typeof getComputedStyle === 'function' && document.body) {
+    const bodyDark = isDarkBackground(getComputedStyle(document.body).backgroundColor)
+    if (bodyDark !== null) return bodyDark
+    const htmlDark = isDarkBackground(getComputedStyle(document.documentElement).backgroundColor)
+    if (htmlDark !== null) return htmlDark
+  }
+  return false
 }
 
 function readReducedMotion(): boolean {
@@ -160,18 +183,29 @@ export function createSeasonalOverlay(store: SeasonalFxStore) {
       }
     }, [snap.resolved.effect])
 
-    // Watch dsh dark-theme attribute mutations on document.body
+    // Watch dsh dark-theme attribute/class mutations on body & documentElement
     useEffect(() => {
       if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return
-      setDark(readDarkTheme())
-      const observer = new MutationObserver(() => {
-        setDark(readDarkTheme())
-      })
+      const syncTheme = () => setDark(readDarkTheme())
+      syncTheme()
+      const observer = new MutationObserver(syncTheme)
       observer.observe(document.body, {
         attributes: true,
-        attributeFilter: ['data-ds-dark-theme'],
+        attributeFilter: ['data-ds-dark-theme', 'data-theme', 'class', 'style'],
       })
-      return () => observer.disconnect()
+      observer.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['data-ds-dark-theme', 'data-theme', 'class', 'style'],
+      })
+      const mq =
+        typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+          ? window.matchMedia('(prefers-color-scheme: dark)')
+          : null
+      mq?.addEventListener?.('change', syncTheme)
+      return () => {
+        observer.disconnect()
+        mq?.removeEventListener?.('change', syncTheme)
+      }
     }, [])
 
     // Respect system reduced-motion preference

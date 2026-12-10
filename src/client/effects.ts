@@ -196,6 +196,7 @@ function pick<T>(arr: readonly T[]): T {
   return arr[Math.floor(Math.random() * arr.length)]
 }
 
+const SNOW_COLORS_LIGHT = ['#7ea7d8', '#90b6e2', '#6e9ad1', '#a2c3e8'] as const
 const SAKURA_COLORS_DARK = ['#ffd1e3', '#ffb7d2', '#ffe4ef', '#f39bbf', '#e787af'] as const
 const SAKURA_COLORS_LIGHT = ['#f48fb1', '#f06292', '#f8bbd0', '#ec6d9a', '#e377a2'] as const
 
@@ -375,7 +376,7 @@ export class SeasonalParticleEngine {
       p.vx = rand(-72, 72)
       p.vy = rand(-95, -26)
       p.size = rand(1.4, 2.6)
-      p.color = withGold && i % 3 === 0 ? '#ffe082' : this.options.dark ? '#f0f8ff' : '#d8ebff'
+      p.color = withGold && i % 3 === 0 ? '#ffe082' : this.options.dark ? '#f0f8ff' : '#7ea7d8'
       p.burst = true
       p.life = 0
       p.maxLife = rand(0.45, 0.85)
@@ -932,7 +933,7 @@ export class SeasonalParticleEngine {
     const { dark, nightBoost } = this.options
     switch (effect) {
       case 'snow':
-        return dark ? '#eef6ff' : '#6b9ad0'
+        return dark ? '#eef6ff' : pick(SNOW_COLORS_LIGHT)
       case 'rain':
         return dark ? '#9ecbff' : '#4a80bf'
       case 'sakura':
@@ -1672,10 +1673,10 @@ export class SeasonalParticleEngine {
         grad.addColorStop(0.55, 'rgba(220, 237, 255, 0.88)')
         grad.addColorStop(1, 'rgba(188, 216, 245, 0.82)')
       } else {
-        // High-contrast crisp icy blue-white snow so it stands out clearly on light mode white backgrounds
-        grad.addColorStop(0, 'rgba(226, 240, 255, 0.98)')
-        grad.addColorStop(0.55, 'rgba(196, 222, 248, 0.96)')
-        grad.addColorStop(1, 'rgba(166, 200, 236, 0.94)')
+        // High-contrast crisp icy blue-white snow matching daylight reference legibility
+        grad.addColorStop(0, 'rgba(204, 226, 250, 0.96)')
+        grad.addColorStop(0.55, 'rgba(186, 214, 246, 0.95)')
+        grad.addColorStop(1, 'rgba(164, 198, 236, 0.94)')
       }
       ctx.fillStyle = grad
       ctx.fill()
@@ -1690,8 +1691,8 @@ export class SeasonalParticleEngine {
           if (i === 0) ctx.moveTo(x, y)
           else ctx.lineTo(x, y)
         }
-        ctx.strokeStyle = 'rgba(116, 162, 214, 0.72)'
-        ctx.lineWidth = 1
+        ctx.strokeStyle = 'rgba(112, 158, 216, 0.84)'
+        ctx.lineWidth = 1.05
         ctx.stroke()
       }
       ctx.restore()
@@ -1952,14 +1953,28 @@ export class SeasonalParticleEngine {
     for (const p of this.particles) {
       if (effect === 'snow') {
         ctx.save()
-        ctx.globalAlpha = p.alpha
-        const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.size)
-        grad.addColorStop(0, p.color)
-        grad.addColorStop(1, 'rgba(255,255,255,0)')
-        ctx.fillStyle = grad
-        ctx.beginPath()
-        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2)
-        ctx.fill()
+        if (dark) {
+          ctx.globalAlpha = p.alpha
+          const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.size)
+          grad.addColorStop(0, p.color)
+          grad.addColorStop(1, 'rgba(255,255,255,0)')
+          ctx.fillStyle = grad
+          ctx.beginPath()
+          ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2)
+          ctx.fill()
+        } else {
+          // Daylight crisp ice-blue snow dots (solid core + delicate soft edge so they pop clearly on white)
+          const r = p.size * 1.12
+          ctx.globalAlpha = Math.min(0.95, p.alpha * 1.05 + 0.14)
+          const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 1.25)
+          grad.addColorStop(0, p.color)
+          grad.addColorStop(0.62, p.color)
+          grad.addColorStop(1, 'rgba(130, 174, 224, 0)')
+          ctx.fillStyle = grad
+          ctx.beginPath()
+          ctx.arc(p.x, p.y, r * 1.25, 0, Math.PI * 2)
+          ctx.fill()
+        }
         ctx.restore()
         continue
       }
