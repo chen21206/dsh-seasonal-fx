@@ -9,11 +9,13 @@ import {
 import {
   createFireworkBurst,
   renderEasterEggVisuals,
+  renderSpellBackdrop,
   stepEasterEggVisuals,
   type FireworkSpark,
   type FloatingToast,
   type ShootingStar,
   type SpellKind,
+  type SpellShowBackdrop,
 } from './festivals/easterEggs'
 import {
   BURST_GIFT_PALETTES,
@@ -258,6 +260,15 @@ export class SeasonalParticleEngine {
   private moonInteractElapsed: number | null = null
   private comboTimestamps: number[] = []
   private lastSpellAt: Record<string, number> = {}
+  private activeSpellShow: {
+    spell: SpellKind
+    age: number
+    duration: number
+    nextWaveAt: number
+    waveIndex: number
+    nextLootAt: number
+    lootWave: number
+  } | null = null
   private sleigh: {
     active: boolean
     x: number
@@ -335,6 +346,7 @@ export class SeasonalParticleEngine {
       this.leftInteractElapsed = null
       this.moonInteractElapsed = null
       this.comboTimestamps = []
+      this.activeSpellShow = null
       this.sleigh.active = false
       this.sleigh.cooldown = 0.6
       this.resetAccumulation(false)
@@ -456,77 +468,207 @@ export class SeasonalParticleEngine {
     })
   }
 
-  /** Secret composer keyword spells ("圣诞快乐", "merry christmas", "平安夜", "ho ho ho"). */
+  /** Secret composer keyword spells ("圣诞快乐", "merry christmas", "平安夜", "ho ho ho") -> 6–7s grand show! */
   triggerSpell(spell: SpellKind): void {
     const { effect } = this.options
     if (!isSnowFamily(effect)) return
 
     const now = performance.now()
-    if (now - (this.lastSpellAt[spell] || 0) < 5500) return
+    if (now - (this.lastSpellAt[spell] || 0) < 7500) return
     this.lastSpellAt[spell] = now
 
     const flatY = this.height - this.platformRadius
     const centerX = this.width * 0.5
 
     if (spell === 'merry-christmas') {
-      this.launchSleighNow()
+      this.activeSpellShow = {
+        spell,
+        age: 0,
+        duration: 6.8,
+        nextWaveAt: 0.62,
+        waveIndex: 1,
+        nextLootAt: 1.7,
+        lootWave: 1,
+      }
+      this.launchSleighNow(4)
+      // Opening twin grand fireworks + all characters dance!
       this.fireworkSparks.push(
-        ...createFireworkBurst(this.width * 0.32, 46, false, 18),
-        ...createFireworkBurst(this.width * 0.68, 42, true, 20),
+        ...createFireworkBurst(this.width * 0.24, 52, false, 28),
+        ...createFireworkBurst(this.width * 0.72, 46, true, 30),
       )
+      this.treeShakeElapsed = 0
+      this.santaInteractElapsed = 0
+      this.reindeerInteractElapsed = 0
+      this.snowmanInteractElapsed = 0
+      this.leftInteractElapsed = 0
       const tree = getChristmasTreeLayout(this.width)
       const originX = tree.visible ? tree.x : this.width * 0.78
-      this.treeShakeElapsed = 0
-      this.spawnLootGiftsFromPoint(originX, flatY - 34, 6, tree.scale, -230, 320, -230, -150, 'gold')
+      this.spawnLootGiftsFromPoint(originX, flatY - 36, 5, tree.scale, -250, 340, -238, -152, 'gold')
       this.floatingToasts.push({
         x: centerX,
         y: 52,
-        text: '✨ Merry Christmas! ✨',
-        color: '#ffe49e',
-        glowColor: 'rgba(255, 204, 72, 0.9)',
+        text: '✨ Merry Christmas! 🎄 圣诞快乐 ✨',
+        color: '#ffe8a3',
+        glowColor: 'rgba(255, 198, 64, 0.95)',
         style: 'banner',
         age: 0,
-        duration: 2.6,
+        duration: 6.0,
       })
       return
     }
 
     if (spell === 'silent-night') {
+      this.activeSpellShow = {
+        spell,
+        age: 0,
+        duration: 6.5,
+        nextWaveAt: 0.5,
+        waveIndex: 1,
+        nextLootAt: 1.6,
+        lootWave: 1,
+      }
+      this.launchSleighNow(3)
       this.leftInteractElapsed = 0
       this.moonInteractElapsed = 0
-      this.spawnWishShootingStar(this.width * 0.78, 30)
-      this.fireworkSparks.push(...createFireworkBurst(this.width * 0.56, 48, false, 16))
-      this.spawnLootGiftsFromPoint(this.width * 0.62, 44, 3, 1, -90, 180, -80, -25, 'gold')
+      this.reindeerInteractElapsed = 0
+      // Opening twin shooting stars + warm golden shimmer burst
+      this.spawnWishShootingStar(this.width * 0.84, 34)
+      this.spawnWishShootingStar(this.width * 0.56, 28)
+      this.fireworkSparks.push(...createFireworkBurst(this.width * 0.64, 48, false, 24))
+      this.spawnLootGiftsFromPoint(this.width * 0.62, 44, 4, 1, -130, 260, -85, -28, 'gold')
       this.floatingToasts.push({
         x: centerX,
         y: 52,
         text: '🌙 平安喜乐 · Silent Night ✨',
-        color: '#fff2bd',
-        glowColor: 'rgba(255, 214, 118, 0.85)',
+        color: '#fff3c4',
+        glowColor: 'rgba(255, 214, 118, 0.92)',
         style: 'banner',
         age: 0,
-        duration: 2.6,
+        duration: 5.8,
       })
       return
     }
 
-    // 'ho-ho-ho'
+    // 'ho-ho-ho': 6.0s Santa 3-round gift sack extravaganza!
+    this.activeSpellShow = {
+      spell,
+      age: 0,
+      duration: 6.0,
+      nextWaveAt: 1.65,
+      waveIndex: 1,
+      nextLootAt: 99,
+      lootWave: 1,
+    }
+    this.launchSleighNow(3)
+    this.fireSantaHoHoWave(0)
+  }
+
+  private fireSantaHoHoWave(round: number): void {
+    const { effect } = this.options
+    if (!isSnowFamily(effect)) return
+    const flatY = this.height - this.platformRadius
     const layout = getHolidayStageLayout(this.width, effect)
     const bubbleX = layout.santa.visible ? layout.santa.x : layout.tree.x - 32
-    const bubbleY = flatY - (layout.santa.visible ? 58 : 66)
+    const bubbleY = flatY - (layout.santa.visible ? 62 : 70)
+    const lines = ['Ho Ho Ho! 🎅', '礼物管够！🎁', 'Merry Christmas! ✨']
+    const line = lines[round % lines.length]
+
     this.santaInteractElapsed = 0
     this.treeShakeElapsed = 0
-    this.spawnLootGiftsFromPoint(bubbleX, flatY - 28, 5, layout.scale, -200, 290)
+    this.reindeerInteractElapsed = 0
+    this.fireworkSparks.push(
+      ...createFireworkBurst(
+        Math.max(80, bubbleX - rand(10, 90)),
+        rand(42, 60),
+        round === 2,
+        24,
+      ),
+    )
+    this.spawnLootGiftsFromPoint(
+      bubbleX,
+      flatY - 30,
+      round === 2 ? 6 : 4,
+      layout.scale,
+      -230,
+      320,
+      -230,
+      -148,
+      round === 2 ? 'rainbow' : round === 1 ? 'red' : 'gold',
+    )
     this.floatingToasts.push({
-      x: Math.max(60, Math.min(this.width - 60, bubbleX)),
-      y: Math.max(30, bubbleY),
-      text: 'Ho Ho Ho!',
-      color: '#ffe49e',
-      glowColor: 'rgba(239, 68, 68, 0.75)',
+      x: Math.max(72, Math.min(this.width - 72, bubbleX)),
+      y: Math.max(36, bubbleY),
+      text: line,
+      color: '#ffe699',
+      glowColor: 'rgba(239, 68, 68, 0.82)',
       style: 'bubble',
       age: 0,
-      duration: 2.3,
+      duration: 1.65,
     })
+  }
+
+  private stepSpellShow(dt: number): void {
+    const show = this.activeSpellShow
+    if (!show) return
+
+    show.age += dt
+    if (show.age >= show.duration) {
+      this.activeSpellShow = null
+      return
+    }
+
+    const flatY = this.height - this.platformRadius
+
+    if (show.spell === 'merry-christmas') {
+      // Multi-wave festive firework barrage across the entire composer sky (for ~5.6s)
+      if (show.age >= show.nextWaveAt && show.age < show.duration - 1.0) {
+        const fx = rand(this.width * 0.14, this.width * 0.86)
+        const fy = rand(38, 66)
+        const isRainbow = show.waveIndex % 3 === 0
+        this.fireworkSparks.push(...createFireworkBurst(fx, fy, isRainbow, isRainbow ? 30 : 24))
+        show.waveIndex += 1
+        show.nextWaveAt = show.age + rand(0.52, 0.72)
+      }
+      // 3 staggered waves of festive loot drops with guaranteed gold -> red -> 1% rainbow finale!
+      if (show.age >= show.nextLootAt && show.lootWave <= 2) {
+        const originX = show.lootWave === 1 ? this.width * 0.48 : this.width * 0.78
+        const guaranteed: LootRarity = show.lootWave === 1 ? 'red' : 'rainbow'
+        this.treeShakeElapsed = 0
+        this.santaInteractElapsed = 0
+        this.snowmanInteractElapsed = 0
+        this.spawnLootGiftsFromPoint(originX, flatY - 40, 5, 1, -210, 340, -230, -148, guaranteed)
+        show.lootWave += 1
+        show.nextLootAt = show.age + 1.85
+      }
+      return
+    }
+
+    if (show.spell === 'silent-night') {
+      // Sustained wish shooting star shower across the sky (9 stars over ~5.4s)
+      if (show.age >= show.nextWaveAt && show.age < show.duration - 0.95) {
+        this.spawnWishShootingStar(rand(this.width * 0.42, this.width * 0.96), rand(26, 56))
+        if (show.waveIndex % 2 === 0) {
+          this.moonInteractElapsed = 0
+          this.leftInteractElapsed = 0
+        }
+        show.waveIndex += 1
+        show.nextWaveAt = show.age + rand(0.46, 0.66)
+      }
+      if (show.age >= show.nextLootAt && show.lootWave <= 2) {
+        const guaranteed: LootRarity = show.lootWave === 1 ? 'purple' : 'rainbow'
+        this.spawnLootGiftsFromPoint(rand(this.width * 0.35, this.width * 0.75), 44, 4, 1, -130, 260, -80, -25, guaranteed)
+        show.lootWave += 1
+        show.nextLootAt = show.age + 2.0
+      }
+      return
+    }
+
+    // 'ho-ho-ho': waves 2 & 3 at 1.65s and 3.4s
+    if (show.age >= show.nextWaveAt && show.waveIndex <= 2) {
+      this.fireSantaHoHoWave(show.waveIndex)
+      show.waveIndex += 1
+      show.nextWaveAt = show.age + 1.75
+    }
   }
 
   /** Clicking 5 times within 4 seconds triggers a hidden Rainbow Jackpot Fever burst! */
@@ -570,7 +712,7 @@ export class SeasonalParticleEngine {
     })
   }
 
-  private launchSleighNow(): void {
+  private launchSleighNow(drops = 2): void {
     if (this.sleigh.active || this.width < 280) return
     const s = this.sleigh
     s.direction = Math.random() < 0.5 ? 1 : -1
@@ -579,8 +721,8 @@ export class SeasonalParticleEngine {
     s.arcAmp = rand(8, 13)
     s.y = s.baseY
     s.speed = rand(105, 128)
-    s.dropsLeft = 2
-    s.nextDropX = rand(this.width * 0.25, this.width * 0.72)
+    s.dropsLeft = drops
+    s.nextDropX = rand(this.width * 0.22, this.width * 0.75)
     s.sparkleTimer = 0
     s.pitch = 0
     s.active = true
@@ -1723,6 +1865,7 @@ export class SeasonalParticleEngine {
     }
 
     this.stepSleigh(dt)
+    this.stepSpellShow(dt)
     stepEasterEggVisuals(dt, this.floatingToasts, this.shootingStars, this.fireworkSparks)
 
     if (this.burstGifts.length === 0) return
@@ -2433,6 +2576,15 @@ export class SeasonalParticleEngine {
     ctx.clearRect(0, 0, this.width, this.height)
     const { effect, dark, nightBoost } = this.options
 
+    if (this.activeSpellShow) {
+      const backdrop: SpellShowBackdrop = {
+        spell: this.activeSpellShow.spell,
+        age: this.activeSpellShow.age,
+        duration: this.activeSpellShow.duration,
+      }
+      renderSpellBackdrop(ctx, this.width, this.height, this.elapsed, dark, backdrop)
+    }
+
     this.renderAccumulation(ctx)
 
     if (isSnowFamily(effect) && this.options.sceneProps !== false) {
@@ -2618,6 +2770,6 @@ export class SeasonalParticleEngine {
       ctx.restore()
     }
 
-    renderEasterEggVisuals(ctx, dark, this.floatingToasts, this.shootingStars, this.fireworkSparks)
+    renderEasterEggVisuals(ctx, dark, this.elapsed, this.floatingToasts, this.shootingStars, this.fireworkSparks)
   }
 }
