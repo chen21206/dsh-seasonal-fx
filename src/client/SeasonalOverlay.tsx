@@ -3,6 +3,7 @@ import { ComposerCornerDecor } from './ComposerCornerDecor'
 import { SeasonalParticleEngine } from './effects'
 import { isWinterSceneEffect } from './festivals'
 import { getHolidayStageLayout } from './festivals/christmasProps'
+import { matchHolidaySpell } from './festivals/easterEggs'
 import type { SeasonalFxStore } from './store'
 
 function isDarkBackground(bg: string): boolean | null {
@@ -142,8 +143,15 @@ export function createSeasonalOverlay(store: SeasonalFxStore) {
         lastTypePopAt = now
         engineRef.current?.triggerTypingStep()
       }
-      const onInput = () => {
+      const onInput = (e: Event) => {
         triggerStep()
+        const target = e.target as (HTMLElement & { value?: string }) | null
+        const text =
+          typeof target?.value === 'string' ? target.value : target?.textContent || ''
+        const spell = matchHolidaySpell(text)
+        if (spell) {
+          engineRef.current?.triggerSpell(spell)
+        }
       }
       const onKeyDown = (e: KeyboardEvent) => {
         if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
@@ -338,6 +346,21 @@ export function createSeasonalOverlay(store: SeasonalFxStore) {
           data-seasonal-source={snap.resolved.source}
         >
           <canvas ref={canvasRef} className="dsh-sfx-canvas" aria-hidden="true" />
+          {stageLayout?.moon.visible && (
+            <button
+              type="button"
+              className="dsh-sfx-tree-hitbox"
+              title="点一点平安夜弯月许愿"
+              aria-label="点击平安夜弯月召唤许愿流星"
+              style={{
+                left: Math.round(stageLayout.moon.x - stageLayout.moon.r),
+                top: Math.round(stageLayout.moon.y - stageLayout.moon.r),
+                width: stageLayout.moon.r * 2,
+                height: stageLayout.moon.r * 2,
+              }}
+              onClick={() => engineRef.current?.triggerMoonInteract()}
+            />
+          )}
           {stageLayout?.leftCluster.visible && (
             <button
               type="button"
@@ -381,6 +404,21 @@ export function createSeasonalOverlay(store: SeasonalFxStore) {
                 height: stageLayout.santa.hitHeight,
               }}
               onClick={() => engineRef.current?.triggerSantaInteract()}
+            />
+          )}
+          {stageLayout?.snowman.visible && (
+            <button
+              type="button"
+              className="dsh-sfx-tree-hitbox"
+              title="摸一摸小雪人"
+              aria-label="点击小雪人互动"
+              style={{
+                left: Math.round(stageLayout.snowman.x - stageLayout.snowman.hitWidth / 2),
+                bottom: cardMetrics.radius,
+                width: stageLayout.snowman.hitWidth,
+                height: stageLayout.snowman.hitHeight,
+              }}
+              onClick={() => engineRef.current?.triggerSnowmanInteract()}
             />
           )}
           {stageLayout?.tree.visible && (

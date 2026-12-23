@@ -11,10 +11,12 @@ export interface HitboxRect {
 export interface HolidayStageLayout {
   scale: number
   tree: HitboxRect
+  snowman: HitboxRect
   snowmanX: number
   santa: HitboxRect
   reindeer: HitboxRect
   leftCluster: HitboxRect
+  moon: { visible: boolean; x: number; y: number; r: number }
 }
 
 /**
@@ -50,6 +52,13 @@ export function getHolidayStageLayout(width: number, effect: WinterSceneVariant)
       hitWidth: Math.round(46 * scale),
       hitHeight: Math.round(72 * scale),
     },
+    snowman: {
+      visible: treeVisible,
+      scale,
+      x: snowmanX,
+      hitWidth: Math.round(28 * scale),
+      hitHeight: Math.round(44 * scale),
+    },
     snowmanX,
     santa: {
       visible: santaVisible,
@@ -72,26 +81,50 @@ export function getHolidayStageLayout(width: number, effect: WinterSceneVariant)
       hitWidth: Math.round(48 * scale),
       hitHeight: Math.round(56 * scale),
     },
+    moon: {
+      visible: isEve && width >= 460,
+      x: width - 122,
+      y: 46,
+      r: 16,
+    },
   }
 }
 
 /**
  * Christmas Eve dreamy crescent moon & twinkling star cluster tucked delicately in the upper-right sky
- * (placed well clear of centered title text and top fade mask).
+ * (placed well clear of centered title text and top fade mask). Clicking it rings a golden ripple & summons a wish star!
  */
 export function drawEveCrescentSky(
   ctx: CanvasRenderingContext2D,
   width: number,
   elapsed: number,
   dark: boolean,
+  moonInteractElapsed: number | null = null,
 ): void {
   if (width < 460) return
   const mx = width - 122
   const my = 46
 
+  const interactActive = moonInteractElapsed !== null && moonInteractElapsed >= 0 && moonInteractElapsed < 1.0
+  const interactP = interactActive ? moonInteractElapsed! / 1.0 : 0
+  const moonRock = interactActive ? Math.sin(interactP * Math.PI * 5) * 0.28 * (1 - interactP) : 0
+
   ctx.save()
+  // Expanding golden starlight ripple ring when clicked
+  if (interactActive) {
+    const ringR = 10 + interactP * 28
+    ctx.save()
+    ctx.globalAlpha = (1 - interactP) * (dark ? 0.78 : 0.65)
+    ctx.strokeStyle = dark ? '#ffe699' : '#d99b1e'
+    ctx.lineWidth = Math.max(0.6, 2.2 * (1 - interactP))
+    ctx.beginPath()
+    ctx.arc(mx, my, ringR, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.restore()
+  }
+
   // Soft moon halo
-  const haloR = dark ? 26 : 18
+  const haloR = (dark ? 26 : 18) + (interactActive ? Math.sin(interactP * Math.PI) * 14 : 0)
   const halo = ctx.createRadialGradient(mx, my, 2, mx, my, haloR)
   halo.addColorStop(0, dark ? 'rgba(255, 236, 166, 0.36)' : 'rgba(232, 184, 68, 0.22)')
   halo.addColorStop(0.55, dark ? 'rgba(255, 214, 118, 0.1)' : 'rgba(232, 184, 68, 0.06)')
@@ -101,10 +134,10 @@ export function drawEveCrescentSky(
   ctx.arc(mx, my, haloR, 0, Math.PI * 2)
   ctx.fill()
 
-  // Crisp golden crescent moon via dual-circle clipping/winding
+  // Crisp golden crescent moon via dual-circle winding
   ctx.save()
   ctx.translate(mx, my)
-  ctx.rotate(-0.32)
+  ctx.rotate(-0.32 + moonRock)
   const moonGrad = ctx.createLinearGradient(-8, -8, 8, 8)
   moonGrad.addColorStop(0, dark ? '#fff7d6' : '#f2c14e')
   moonGrad.addColorStop(1, dark ? '#f5be42' : '#d9981e')

@@ -18,12 +18,16 @@ export interface ScenePropsRenderContext {
   surfaceY: (x: number) => number
   /** Seconds elapsed since the tree was clicked (null when idle). */
   treeShakeElapsed?: number | null
+  /** Seconds elapsed since the snowman was patted (hat flips in the air + heart pops!). */
+  snowmanInteractElapsed?: number | null
   /** Seconds elapsed since Santa was clicked (null when idle). */
   santaInteractElapsed?: number | null
   /** Seconds elapsed since Rudolph reindeer was clicked (null when idle). */
   reindeerInteractElapsed?: number | null
   /** Seconds elapsed since the left festive prop was clicked (null when idle). */
   leftInteractElapsed?: number | null
+  /** Seconds elapsed since the Christmas Eve crescent moon was clicked. */
+  moonInteractElapsed?: number | null
 }
 
 export interface ChristmasTreeLayout {
@@ -64,7 +68,7 @@ export function renderSceneProps(ctx: CanvasRenderingContext2D, rc: ScenePropsRe
 
   // Christmas Eve dreamy golden crescent moon & evening stars in upper sky
   if (rc.effect === 'christmas-eve') {
-    drawEveCrescentSky(ctx, rc.width, rc.elapsed, rc.dark)
+    drawEveCrescentSky(ctx, rc.width, rc.elapsed, rc.dark, rc.moonInteractElapsed ?? null)
   }
 
   // Far-left cluster in the right-side village vignette (Eve lantern+apple / Christmas gingerbread+stocking+cane)
@@ -124,7 +128,16 @@ export function renderSceneProps(ctx: CanvasRenderingContext2D, rc: ScenePropsRe
 
   drawChristmasTree(ctx, treeX, treeBaseY, scale, rc.elapsed, rc.dark, rc.treeShakeElapsed ?? null, rc.effect)
   drawGiftBoxes(ctx, treeX, treeBaseY, scale, rc.dark, rc.effect)
-  drawSnowman(ctx, layout.snowmanX, rc.surfaceY(layout.snowmanX) + 0.5, scale, rc.elapsed, rc.dark, rc.effect !== 'snow')
+  drawSnowman(
+    ctx,
+    layout.snowmanX,
+    rc.surfaceY(layout.snowmanX) + 0.5,
+    scale,
+    rc.elapsed,
+    rc.dark,
+    rc.effect !== 'snow',
+    rc.snowmanInteractElapsed ?? null,
+  )
 }
 
 function drawChristmasTree(
@@ -472,20 +485,30 @@ function drawSnowman(
   elapsed: number,
   dark: boolean,
   santaHat: boolean,
+  interactElapsed: number | null,
 ): void {
   ctx.save()
   ctx.translate(x, baseY)
   ctx.scale(scale, scale)
 
-  // Very gentle cheerful sway
-  const sway = Math.sin(elapsed * 1.45) * 0.032
-  ctx.rotate(sway)
+  const patActive = interactElapsed !== null && interactElapsed >= 0 && interactElapsed < 0.92
+  const patP = patActive ? interactElapsed! / 0.92 : 0
+  // Happy bounce + cartoon hat toss flip!
+  const hopY = patActive ? -Math.sin(Math.min(1, patP * 1.45) * Math.PI) * 6.5 : 0
+  const hatLiftY = patActive ? -Math.sin(patP * Math.PI) * 20 : 0
+  const hatSpin = patActive ? patP * Math.PI * 2 : 0
 
   // Soft snow shadow underneath
   ctx.fillStyle = dark ? 'rgba(6, 12, 22, 0.4)' : 'rgba(54, 86, 122, 0.22)'
   ctx.beginPath()
   ctx.ellipse(0, -1, 12.5, 2.7, 0, 0, Math.PI * 2)
   ctx.fill()
+
+  ctx.translate(0, hopY)
+
+  // Very gentle cheerful sway
+  const sway = Math.sin(elapsed * 1.45) * 0.032
+  ctx.rotate(sway)
 
   const outlineColor = dark ? 'rgba(165, 198, 232, 0.32)' : 'rgba(116, 156, 198, 0.68)'
 
@@ -619,10 +642,11 @@ function drawSnowman(
   }
 
   // Festive knit Santa beanie with fluffy pom-pom during Christmas Eve / Day, classic top hat in regular winter snow
+  // (Flips joyfully into the air and lands back neatly when patted!)
   if (santaHat) {
     ctx.save()
-    ctx.translate(0.2, -32.6)
-    ctx.rotate(0.12)
+    ctx.translate(0.2, -32.6 + hatLiftY)
+    ctx.rotate(0.12 + hatSpin)
     // Knit crimson beanie body drooping playfully to the right
     const hatGrad = ctx.createLinearGradient(-6, -10, 8, 0)
     hatGrad.addColorStop(0, '#e53e49')
@@ -661,8 +685,8 @@ function drawSnowman(
     ctx.restore()
   } else {
     ctx.save()
-    ctx.translate(-0.6, -33.2)
-    ctx.rotate(-0.14)
+    ctx.translate(-0.6, -33.2 + hatLiftY)
+    ctx.rotate(-0.14 + hatSpin)
     // Brim
     ctx.fillStyle = '#27303f'
     ctx.beginPath()
@@ -680,6 +704,26 @@ function drawSnowman(
     ctx.fillStyle = dark ? 'rgba(240, 248, 255, 0.92)' : 'rgba(246, 251, 255, 0.96)'
     ctx.beginPath()
     ctx.ellipse(0.4, -9.1, 4.6, 1.35, 0, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.restore()
+  }
+
+  // Cute floating pink heart above snowman's head while patted
+  if (patActive) {
+    const heartAlpha = Math.sin(patP * Math.PI)
+    const hy = -44 - patP * 14
+    const hx = 10 + Math.sin(patP * Math.PI * 2) * 2.5
+    ctx.save()
+    ctx.globalAlpha = heartAlpha
+    ctx.translate(hx, hy)
+    ctx.fillStyle = '#ff6b8b'
+    ctx.beginPath()
+    ctx.moveTo(0, 2.4)
+    ctx.bezierCurveTo(-3.8, -0.4, -3.6, -4.0, -1.6, -4.0)
+    ctx.bezierCurveTo(-0.4, -4.0, 0, -2.8, 0, -2.2)
+    ctx.bezierCurveTo(0, -2.8, 0.4, -4.0, 1.6, -4.0)
+    ctx.bezierCurveTo(3.6, -4.0, 3.8, -0.4, 0, 2.4)
+    ctx.closePath()
     ctx.fill()
     ctx.restore()
   }
