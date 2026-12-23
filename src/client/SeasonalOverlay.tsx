@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { getLeftPropLayout } from './christmasArt'
 import { ComposerCornerDecor } from './ComposerCornerDecor'
 import { SeasonalParticleEngine } from './effects'
 import { getChristmasTreeLayout } from './sceneProps'
@@ -176,10 +177,24 @@ export function createSeasonalOverlay(store: SeasonalFxStore) {
       composerRoot.addEventListener('input', onInput, true)
       composerRoot.addEventListener('keydown', onKeyDown, true)
       composerRoot.addEventListener('click', onClick, true)
+
+      // Allow clicking Santa's flying sleigh directly without making the entire stage block page clicks
+      const onDocPointerDown = (e: PointerEvent) => {
+        if (e.button !== 0 || !stageRef.current || !engineRef.current) return
+        const rect = stageRef.current.getBoundingClientRect()
+        const lx = e.clientX - rect.left
+        const ly = e.clientY - rect.top
+        if (lx >= 0 && lx <= rect.width && ly >= 0 && ly <= rect.height) {
+          engineRef.current.tryClickSleigh(lx, ly)
+        }
+      }
+      document.addEventListener('pointerdown', onDocPointerDown, true)
+
       return () => {
         composerRoot.removeEventListener('input', onInput, true)
         composerRoot.removeEventListener('keydown', onKeyDown, true)
         composerRoot.removeEventListener('click', onClick, true)
+        document.removeEventListener('pointerdown', onDocPointerDown, true)
       }
     }, [snap.resolved.effect])
 
@@ -307,8 +322,12 @@ export function createSeasonalOverlay(store: SeasonalFxStore) {
 
     if (!activeEffect || reducedMotion) return null
 
-    const showTreeHitbox = activeEffect === 'snow' && (snap.prefs.sceneProps ?? true)
-    const treeLayout = showTreeHitbox ? getChristmasTreeLayout(stageWidth) : null
+    const isWinterFamily =
+      activeEffect === 'snow' || activeEffect === 'christmas-eve' || activeEffect === 'christmas'
+    const propsEnabled = snap.prefs.sceneProps ?? true
+    const treeLayout = isWinterFamily && propsEnabled ? getChristmasTreeLayout(stageWidth) : null
+    const leftPropLayout =
+      isWinterFamily && propsEnabled ? getLeftPropLayout(stageWidth, activeEffect) : null
 
     return (
       <>
@@ -320,6 +339,21 @@ export function createSeasonalOverlay(store: SeasonalFxStore) {
           data-seasonal-source={snap.resolved.source}
         >
           <canvas ref={canvasRef} className="dsh-sfx-canvas" aria-hidden="true" />
+          {leftPropLayout?.visible && (
+            <button
+              type="button"
+              className="dsh-sfx-tree-hitbox"
+              title={activeEffect === 'christmas-eve' ? '点亮平安夜小灯笼' : '逗一逗姜饼人'}
+              aria-label={activeEffect === 'christmas-eve' ? '点击平安夜灯笼与平安果' : '点击圣诞姜饼人'}
+              style={{
+                left: Math.round(leftPropLayout.x - leftPropLayout.hitWidth / 2),
+                bottom: cardMetrics.radius,
+                width: leftPropLayout.hitWidth,
+                height: leftPropLayout.hitHeight,
+              }}
+              onClick={() => engineRef.current?.triggerLeftPropInteract()}
+            />
+          )}
           {treeLayout?.visible && (
             <button
               type="button"

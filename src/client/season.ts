@@ -13,6 +13,22 @@ import type {
  */
 export const DEFAULT_ACTIVITY_WINDOWS: readonly ActivityWindow[] = [
   {
+    id: 'christmas-eve',
+    label: '平安夜限定',
+    kind: 'holiday',
+    effect: 'christmas-eve',
+    startsAt: '12-24',
+    expiresAt: '12-24',
+  },
+  {
+    id: 'christmas-day',
+    label: '圣诞节限定',
+    kind: 'holiday',
+    effect: 'christmas',
+    startsAt: '12-25',
+    expiresAt: '12-25',
+  },
+  {
     id: 'winter-snow',
     label: '冬季飘雪季',
     kind: 'season',
@@ -48,6 +64,8 @@ export const DEFAULT_ACTIVITY_WINDOWS: readonly ActivityWindow[] = [
 
 export const EFFECT_LABELS: Record<EffectKind, string> = {
   snow: '飘雪',
+  'christmas-eve': '平安夜',
+  christmas: '圣诞节',
   rain: '细雨',
   sakura: '樱花',
   firefly: '萤火',

@@ -1,10 +1,17 @@
+import { drawChristmasLeftCorner, drawEveLampAndApple, getLeftPropLayout } from './christmasArt'
+
+export type WinterSceneVariant = 'snow' | 'christmas-eve' | 'christmas'
+
 export interface ScenePropsRenderContext {
+  effect: WinterSceneVariant
   width: number
   elapsed: number
   dark: boolean
   surfaceY: (x: number) => number
   /** Seconds elapsed since the tree was clicked (null when idle). */
   treeShakeElapsed?: number | null
+  /** Seconds elapsed since the left festive prop was clicked (null when idle). */
+  leftInteractElapsed?: number | null
 }
 
 export interface ChristmasTreeLayout {
@@ -57,9 +64,36 @@ export function renderSceneProps(ctx: CanvasRenderingContext2D, rc: ScenePropsRe
   const snowmanX = rc.width - 102 * scale
   const treeBaseY = rc.surfaceY(treeX) + 0.5
 
-  drawChristmasTree(ctx, treeX, treeBaseY, scale, rc.elapsed, rc.dark, rc.treeShakeElapsed ?? null)
-  drawGiftBoxes(ctx, treeX, treeBaseY, scale, rc.dark)
-  drawSnowman(ctx, snowmanX, rc.surfaceY(snowmanX) + 0.5, scale, rc.elapsed, rc.dark)
+  // Left-side holiday scene props for Christmas Eve & Christmas Day
+  const leftProp = getLeftPropLayout(rc.width, rc.effect)
+  if (leftProp.visible) {
+    const leftBaseY = rc.surfaceY(leftProp.x) + 0.5
+    if (rc.effect === 'christmas-eve') {
+      drawEveLampAndApple(
+        ctx,
+        leftProp.x,
+        leftBaseY,
+        leftProp.scale,
+        rc.elapsed,
+        rc.dark,
+        rc.leftInteractElapsed ?? null,
+      )
+    } else if (rc.effect === 'christmas') {
+      drawChristmasLeftCorner(
+        ctx,
+        leftProp.x,
+        leftBaseY,
+        leftProp.scale,
+        rc.elapsed,
+        rc.dark,
+        rc.leftInteractElapsed ?? null,
+      )
+    }
+  }
+
+  drawChristmasTree(ctx, treeX, treeBaseY, scale, rc.elapsed, rc.dark, rc.treeShakeElapsed ?? null, rc.effect)
+  drawGiftBoxes(ctx, treeX, treeBaseY, scale, rc.dark, rc.effect)
+  drawSnowman(ctx, snowmanX, rc.surfaceY(snowmanX) + 0.5, scale, rc.elapsed, rc.dark, rc.effect !== 'snow')
 }
 
 function drawChristmasTree(
@@ -70,6 +104,7 @@ function drawChristmasTree(
   elapsed: number,
   dark: boolean,
   shakeElapsed: number | null,
+  variant: WinterSceneVariant,
 ): void {
   ctx.save()
   ctx.translate(x, baseY)
@@ -170,9 +205,20 @@ function drawChristmasTree(
     ctx.restore()
   }
 
-  // Delicate garland swoops
-  ctx.strokeStyle = dark ? 'rgba(255, 224, 146, 0.45)' : 'rgba(232, 182, 74, 0.55)'
-  ctx.lineWidth = 0.85
+  // Delicate garland swoops (richer red-gold double-beaded garland on Christmas Day)
+  ctx.strokeStyle =
+    variant === 'christmas'
+      ? dark
+        ? 'rgba(255, 214, 112, 0.72)'
+        : 'rgba(218, 158, 36, 0.72)'
+      : variant === 'christmas-eve'
+        ? dark
+          ? 'rgba(255, 232, 168, 0.65)'
+          : 'rgba(222, 172, 62, 0.65)'
+        : dark
+          ? 'rgba(255, 224, 146, 0.45)'
+          : 'rgba(232, 182, 74, 0.55)'
+  ctx.lineWidth = variant === 'snow' ? 0.85 : 1.05
   const garlands: Array<[number, number, number, number, number, number]> = [
     [-8.5, -45.5, 0, -41.5, 8.8, -46.2],
     [-13.5, -30.5, 0, -25.8, 13.8, -31.2],
@@ -183,23 +229,51 @@ function drawChristmasTree(
     ctx.moveTo(x1, y1)
     ctx.quadraticCurveTo(cx, cy, x2, y2)
     ctx.stroke()
+
+    if (variant === 'christmas') {
+      // Red ribbon bead accents along Christmas Day garland
+      for (let s = 1; s <= 4; s++) {
+        const t = s / 5
+        const u = 1 - t
+        const gx = u * u * x1 + 2 * u * t * cx + t * t * x2
+        const gy = u * u * y1 + 2 * u * t * cy + t * t * y2
+        ctx.fillStyle = s % 2 === 0 ? '#ef4444' : '#ffe082'
+        ctx.beginPath()
+        ctx.arc(gx, gy, 0.9, 0, Math.PI * 2)
+        ctx.fill()
+      }
+    }
   }
 
-  // Warm twinkling fairy lights & ornaments
-  const bulbs: Array<{ bx: number; by: number; color: string; r: number; phase: number }> = [
-    { bx: -4.5, by: -47, color: '#ff6b6b', r: 1.55, phase: 0.4 },
-    { bx: 4.8, by: -44.5, color: '#ffd966', r: 1.45, phase: 1.9 },
-    { bx: -9.2, by: -32.5, color: '#ffd966', r: 1.6, phase: 2.7 },
-    { bx: 0.8, by: -30, color: '#ff5e7e', r: 1.65, phase: 0.9 },
-    { bx: 9.6, by: -32, color: '#7dd3fc', r: 1.5, phase: 4.1 },
-    { bx: -12.5, by: -17.5, color: '#7dd3fc', r: 1.65, phase: 3.3 },
-    { bx: -4.2, by: -14.8, color: '#ffd966', r: 1.75, phase: 5.0 },
-    { bx: 5.5, by: -16.5, color: '#ff6b6b', r: 1.75, phase: 1.4 },
-    { bx: 13.2, by: -17.8, color: '#ffd966', r: 1.55, phase: 2.2 },
-  ]
+  // Warm twinkling fairy lights & ornaments (warm amber-gold on Eve, vibrant multi-color on Christmas)
+  const bulbs: Array<{ bx: number; by: number; color: string; r: number; phase: number }> =
+    variant === 'christmas-eve'
+      ? [
+          { bx: -4.5, by: -47, color: '#ffe082', r: 1.55, phase: 0.4 },
+          { bx: 4.8, by: -44.5, color: '#fff3c4', r: 1.45, phase: 1.9 },
+          { bx: -9.2, by: -32.5, color: '#fbbf24', r: 1.65, phase: 2.7 },
+          { bx: 0.8, by: -30, color: '#ffe8a3', r: 1.7, phase: 0.9 },
+          { bx: 9.6, by: -32, color: '#fcd34d', r: 1.55, phase: 4.1 },
+          { bx: -12.5, by: -17.5, color: '#fde68a', r: 1.65, phase: 3.3 },
+          { bx: -4.2, by: -14.8, color: '#f59e0b', r: 1.75, phase: 5.0 },
+          { bx: 5.5, by: -16.5, color: '#fff3c4', r: 1.75, phase: 1.4 },
+          { bx: 13.2, by: -17.8, color: '#fbbf24', r: 1.55, phase: 2.2 },
+        ]
+      : [
+          { bx: -4.5, by: -47, color: '#ff5252', r: 1.65, phase: 0.4 },
+          { bx: 4.8, by: -44.5, color: '#ffd966', r: 1.55, phase: 1.9 },
+          { bx: -9.2, by: -32.5, color: '#ffd966', r: 1.7, phase: 2.7 },
+          { bx: 0.8, by: -30, color: '#ff4d6d', r: 1.75, phase: 0.9 },
+          { bx: 9.6, by: -32, color: '#38bdf8', r: 1.6, phase: 4.1 },
+          { bx: -12.5, by: -17.5, color: '#38bdf8', r: 1.7, phase: 3.3 },
+          { bx: -4.2, by: -14.8, color: '#ffd966', r: 1.85, phase: 5.0 },
+          { bx: 5.5, by: -16.5, color: '#ff5252', r: 1.85, phase: 1.4 },
+          { bx: 13.2, by: -17.8, color: '#4ade80', r: 1.65, phase: 2.2 },
+        ]
 
+  const twinkleSpeed = variant === 'christmas' ? 3.8 : variant === 'christmas-eve' ? 1.7 : 2.4
   for (const b of bulbs) {
-    const twinkle = 0.62 + 0.38 * Math.sin(elapsed * 2.4 + b.phase)
+    const twinkle = 0.62 + 0.38 * Math.sin(elapsed * twinkleSpeed + b.phase)
     // Soft ambient glow halo
     const glowR = b.r * (dark ? 3.2 : 2.3)
     const glow = ctx.createRadialGradient(b.bx, b.by, 0, b.bx, b.by, glowR)
@@ -322,6 +396,7 @@ function drawGiftBoxes(
   baseY: number,
   scale: number,
   dark: boolean,
+  variant: WinterSceneVariant,
 ): void {
   const boxes: Array<{
     dx: number
@@ -330,11 +405,19 @@ function drawGiftBoxes(
     body: string
     lid: string
     ribbon: string
-  }> = [
-    { dx: -13.5, w: 11.5, h: 9.5, body: '#d64550', lid: '#e85a64', ribbon: '#ffd966' },
-    { dx: 11.5, w: 10.5, h: 8.5, body: '#3b82c4', lid: '#5298d9', ribbon: '#f8fafc' },
-    { dx: 1.5, w: 8.5, h: 7.2, body: '#e6a23c', lid: '#f2b85c', ribbon: '#d64550' },
-  ]
+  }> =
+    variant === 'christmas'
+      ? [
+          { dx: -15.5, w: 11.5, h: 10.2, body: '#d64550', lid: '#eb5f6a', ribbon: '#ffd966' },
+          { dx: 14.0, w: 10.8, h: 9.2, body: '#2f855a', lid: '#42a170', ribbon: '#ff6b6b' },
+          { dx: -4.2, w: 9.5, h: 8.6, body: '#3b82c4', lid: '#549ce0', ribbon: '#f8fafc' },
+          { dx: 4.6, w: 8.8, h: 7.5, body: '#e6a23c', lid: '#f5bc62', ribbon: '#d64550' },
+        ]
+      : [
+          { dx: -13.5, w: 11.5, h: 9.5, body: '#d64550', lid: '#e85a64', ribbon: '#ffd966' },
+          { dx: 11.5, w: 10.5, h: 8.5, body: '#3b82c4', lid: '#5298d9', ribbon: '#f8fafc' },
+          { dx: 1.5, w: 8.5, h: 7.2, body: '#e6a23c', lid: '#f2b85c', ribbon: '#d64550' },
+        ]
 
   ctx.save()
   ctx.translate(treeX, baseY)
@@ -357,6 +440,7 @@ function drawSnowman(
   scale: number,
   elapsed: number,
   dark: boolean,
+  santaHat: boolean,
 ): void {
   ctx.save()
   ctx.translate(x, baseY)
@@ -503,29 +587,71 @@ function drawSnowman(
     ctx.fill()
   }
 
-  // Classic tilted winter top hat with red ribbon & snow puff
-  ctx.save()
-  ctx.translate(-0.6, -33.2)
-  ctx.rotate(-0.14)
-  // Brim
-  ctx.fillStyle = '#27303f'
-  ctx.beginPath()
-  ctx.roundRect(-8.2, -1.6, 16.4, 2.5, 1.2)
-  ctx.fill()
-  // Crown
-  ctx.fillStyle = '#323d50'
-  ctx.beginPath()
-  ctx.roundRect(-5.4, -9.2, 10.8, 8.2, 1.4)
-  ctx.fill()
-  // Red hat band
-  ctx.fillStyle = '#d9414e'
-  ctx.fillRect(-5.4, -3.5, 10.8, 2.0)
-  // Snow dusting on hat top
-  ctx.fillStyle = dark ? 'rgba(240, 248, 255, 0.92)' : 'rgba(246, 251, 255, 0.96)'
-  ctx.beginPath()
-  ctx.ellipse(0.4, -9.1, 4.6, 1.35, 0, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.restore()
+  // Festive knit Santa beanie with fluffy pom-pom during Christmas Eve / Day, classic top hat in regular winter snow
+  if (santaHat) {
+    ctx.save()
+    ctx.translate(0.2, -32.6)
+    ctx.rotate(0.12)
+    // Knit crimson beanie body drooping playfully to the right
+    const hatGrad = ctx.createLinearGradient(-6, -10, 8, 0)
+    hatGrad.addColorStop(0, '#e53e49')
+    hatGrad.addColorStop(0.55, '#c82333')
+    hatGrad.addColorStop(1, '#9b1c26')
+    ctx.fillStyle = hatGrad
+    ctx.beginPath()
+    ctx.moveTo(-7.2, 0.2)
+    ctx.quadraticCurveTo(-5.5, -10.5, 2.0, -11.4)
+    ctx.quadraticCurveTo(7.2, -11.6, 9.6, -5.2)
+    ctx.quadraticCurveTo(5.8, -6.2, 4.4, -3.5)
+    ctx.quadraticCurveTo(6.2, -1.5, 7.0, 0.2)
+    ctx.closePath()
+    ctx.fill()
+    // Tiny knit gold star dots on hat
+    ctx.fillStyle = 'rgba(255, 240, 195, 0.82)'
+    ctx.beginPath()
+    ctx.arc(-2.0, -5.4, 0.7, 0, Math.PI * 2)
+    ctx.arc(2.1, -7.2, 0.65, 0, Math.PI * 2)
+    ctx.arc(0.8, -3.6, 0.6, 0, Math.PI * 2)
+    ctx.fill()
+    // Fluffy white fleece trim band
+    ctx.fillStyle = '#f8fbff'
+    ctx.strokeStyle = dark ? 'rgba(175, 202, 232, 0.45)' : 'rgba(128, 158, 194, 0.55)'
+    ctx.lineWidth = 0.65
+    ctx.beginPath()
+    ctx.roundRect(-7.8, -1.8, 15.2, 3.2, 1.6)
+    ctx.fill()
+    ctx.stroke()
+    // Fluffy dangling white pom-pom
+    ctx.fillStyle = '#ffffff'
+    ctx.beginPath()
+    ctx.arc(9.8, -4.8, 2.25, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.stroke()
+    ctx.restore()
+  } else {
+    ctx.save()
+    ctx.translate(-0.6, -33.2)
+    ctx.rotate(-0.14)
+    // Brim
+    ctx.fillStyle = '#27303f'
+    ctx.beginPath()
+    ctx.roundRect(-8.2, -1.6, 16.4, 2.5, 1.2)
+    ctx.fill()
+    // Crown
+    ctx.fillStyle = '#323d50'
+    ctx.beginPath()
+    ctx.roundRect(-5.4, -9.2, 10.8, 8.2, 1.4)
+    ctx.fill()
+    // Red hat band
+    ctx.fillStyle = '#d9414e'
+    ctx.fillRect(-5.4, -3.5, 10.8, 2.0)
+    // Snow dusting on hat top
+    ctx.fillStyle = dark ? 'rgba(240, 248, 255, 0.92)' : 'rgba(246, 251, 255, 0.96)'
+    ctx.beginPath()
+    ctx.ellipse(0.4, -9.1, 4.6, 1.35, 0, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.restore()
+  }
 
   ctx.restore()
 }

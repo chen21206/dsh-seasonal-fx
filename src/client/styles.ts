@@ -59,6 +59,18 @@ const CSS_TEXT = `
     inset 0 1px 10px rgba(188, 224, 255, 0.14);
 }
 
+.dsh-sfx-corners[data-corner-effect="christmas-eve"] {
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 218, 132, 0.36),
+    inset 0 1px 12px rgba(255, 200, 96, 0.14);
+}
+
+.dsh-sfx-corners[data-corner-effect="christmas"] {
+  box-shadow:
+    inset 0 0 0 1px rgba(244, 108, 108, 0.34),
+    inset 0 1px 12px rgba(255, 206, 98, 0.14);
+}
+
 .dsh-sfx-snow-top-frost {
   position: absolute;
   top: 0;

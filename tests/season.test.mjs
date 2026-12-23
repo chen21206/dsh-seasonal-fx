@@ -111,3 +111,41 @@ test('manual mode overrides auto expiration and weather', () => {
   assert.equal(manualOff.effect, null)
   assert.equal(manualOff.source, 'manual-off')
 })
+
+test('built-in Christmas Eve (Dec 24) and Christmas Day (Dec 25) holiday windows override winter snow and weather', () => {
+  const rainyWeather = {
+    city: '上海',
+    resolvedName: '上海',
+    latitude: 31.2,
+    longitude: 121.5,
+    weatherCode: 61,
+    condition: 'rain',
+    description: '雨',
+    temperatureC: 6,
+    isDay: false,
+    windSpeedKmh: 14,
+    fetchedAt: Date.now(),
+  }
+
+  const eve = resolveSeasonalEffect(
+    { ...DEFAULT_PREFS, city: '上海', weatherEnabled: true },
+    new Date(2026, 11, 24, 21, 0),
+    rainyWeather,
+  )
+  assert.equal(eve.effect, 'christmas-eve')
+  assert.equal(eve.source, 'holiday')
+  assert.equal(eve.daysRemaining, 0)
+
+  const xmas = resolveSeasonalEffect(
+    { ...DEFAULT_PREFS, city: '上海', weatherEnabled: true },
+    new Date(2026, 11, 25, 10, 0),
+    rainyWeather,
+  )
+  assert.equal(xmas.effect, 'christmas')
+  assert.equal(xmas.source, 'holiday')
+  assert.equal(xmas.daysRemaining, 0)
+
+  const dec26 = resolveSeasonalEffect(DEFAULT_PREFS, new Date(2026, 11, 26, 10, 0))
+  assert.equal(dec26.effect, 'snow')
+  assert.equal(dec26.source, 'season')
+})

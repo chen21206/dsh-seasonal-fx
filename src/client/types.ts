@@ -1,4 +1,11 @@
-export type EffectKind = 'snow' | 'rain' | 'sakura' | 'firefly' | 'autumn'
+export type EffectKind =
+  | 'snow'
+  | 'christmas-eve'
+  | 'christmas'
+  | 'rain'
+  | 'sakura'
+  | 'firefly'
+  | 'autumn'
 export type EffectMode = 'auto' | EffectKind | 'off'
 export type DensityLevel = 'low' | 'medium' | 'high'
 export type GrowthSpeed = 'off' | 'slow' | 'normal' | 'fast'

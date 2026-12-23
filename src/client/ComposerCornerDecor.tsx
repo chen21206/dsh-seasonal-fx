@@ -602,6 +602,268 @@ function AmbientCornerCanvas({
   return <canvas ref={canvasRef} className="dsh-sfx-rain-border" aria-hidden="true" />
 }
 
+/**
+ * Festive animated border canvas for Christmas Eve & Christmas Day:
+ * - Graceful draped fairy light garland tucked neatly along the inner top rim (never overlaps input text)
+ * - Slow warm amber breathing bulbs on Christmas Eve; lively red/gold/emerald/sky twinkling lights on Christmas Day
+ * - Delicate holly leaves, glossy red berries, velvet ribbon bow & warm bokeh tucked snugly into corners
+ */
+function ChristmasBorderCanvas({
+  variant,
+  dark,
+}: {
+  variant: 'christmas-eve' | 'christmas'
+  dark: boolean
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+
+    let width = 640
+    let height = 96
+
+    const syncSize = () => {
+      const parent = canvas.parentElement
+      if (!parent) return
+      const rect = parent.getBoundingClientRect()
+      width = Math.max(140, Math.round(rect.width))
+      height = Math.max(60, Math.round(rect.height))
+      const dpr = Math.min(window.devicePixelRatio || 1, 2)
+      canvas.width = Math.round(width * dpr)
+      canvas.height = Math.round(height * dpr)
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    }
+
+    syncSize()
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncSize) : null
+    if (canvas.parentElement) ro?.observe(canvas.parentElement)
+
+    const isEve = variant === 'christmas-eve'
+    const bulbColors = isEve
+      ? ['#ffe49e', '#fbbf24', '#fff3c4', '#f59e0b']
+      : ['#ff5252', '#ffd966', '#34d399', '#38bdf8']
+
+    const drawHollyLeaf = (cx: number, cy: number, angle: number, len: number) => {
+      ctx.save()
+      ctx.translate(cx, cy)
+      ctx.rotate(angle)
+      const grad = ctx.createLinearGradient(0, -len * 0.4, len, len * 0.4)
+      grad.addColorStop(0, dark ? '#2d7a4f' : '#266d45')
+      grad.addColorStop(1, dark ? '#16462c' : '#194d30')
+      ctx.fillStyle = grad
+      ctx.beginPath()
+      ctx.moveTo(0, 0)
+      ctx.quadraticCurveTo(len * 0.35, -len * 0.42, len * 0.52, -len * 0.16)
+      ctx.quadraticCurveTo(len * 0.78, -len * 0.32, len, 0)
+      ctx.quadraticCurveTo(len * 0.78, len * 0.32, len * 0.52, len * 0.16)
+      ctx.quadraticCurveTo(len * 0.35, len * 0.42, 0, 0)
+      ctx.closePath()
+      ctx.fill()
+      ctx.strokeStyle = dark ? 'rgba(130, 220, 165, 0.32)' : 'rgba(210, 250, 224, 0.42)'
+      ctx.lineWidth = 0.55
+      ctx.beginPath()
+      ctx.moveTo(1.2, 0)
+      ctx.lineTo(len * 0.82, 0)
+      ctx.stroke()
+      ctx.restore()
+    }
+
+    const drawBerry = (bx: number, by: number, r: number) => {
+      ctx.fillStyle = '#dc2626'
+      ctx.beginPath()
+      ctx.arc(bx, by, r, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.78)'
+      ctx.beginPath()
+      ctx.arc(bx - r * 0.32, by - r * 0.32, r * 0.3, 0, Math.PI * 2)
+      ctx.fill()
+    }
+
+    let rafId = 0
+    const startAt = performance.now()
+
+    const renderFrame = (now: number) => {
+      if (!document.hidden) {
+        const elapsed = (now - startAt) / 1000
+        ctx.clearRect(0, 0, width, height)
+
+        // 1. Subtle cozy corner aura (warm golden frost on Eve, red-gold holiday warmth on Christmas)
+        const trGlow = ctx.createRadialGradient(width - 4, 4, 2, width - 4, 4, Math.min(180, width * 0.28))
+        if (isEve) {
+          trGlow.addColorStop(0, dark ? 'rgba(255, 214, 128, 0.18)' : 'rgba(232, 174, 62, 0.14)')
+          trGlow.addColorStop(0.55, dark ? 'rgba(186, 222, 255, 0.08)' : 'rgba(116, 168, 224, 0.06)')
+          trGlow.addColorStop(1, 'rgba(0, 0, 0, 0)')
+        } else {
+          trGlow.addColorStop(0, dark ? 'rgba(244, 92, 92, 0.16)' : 'rgba(220, 62, 68, 0.12)')
+          trGlow.addColorStop(0.45, dark ? 'rgba(255, 206, 92, 0.1)' : 'rgba(226, 168, 52, 0.08)')
+          trGlow.addColorStop(1, 'rgba(0, 0, 0, 0)')
+        }
+        ctx.fillStyle = trGlow
+        ctx.fillRect(0, 0, width, height)
+
+        const blGlow = ctx.createRadialGradient(4, height - 4, 2, 4, height - 4, Math.min(130, width * 0.2))
+        blGlow.addColorStop(0, dark ? 'rgba(255, 214, 128, 0.14)' : 'rgba(224, 168, 58, 0.11)')
+        blGlow.addColorStop(1, 'rgba(0, 0, 0, 0)')
+        ctx.fillStyle = blGlow
+        ctx.fillRect(0, 0, width, height)
+
+        // 2. Draped fairy-light garland nestled snugly along the inner top edge (y: 1.5..8px)
+        const padX = 24
+        const span = Math.max(80, width - padX * 2)
+        const swags = Math.max(3, Math.min(7, Math.round(span / 108)))
+        const swagW = span / swags
+
+        // Delicate pine-dark wire
+        ctx.strokeStyle = dark ? 'rgba(52, 82, 64, 0.65)' : 'rgba(42, 88, 60, 0.45)'
+        ctx.lineWidth = 0.95
+        ctx.beginPath()
+        for (let s = 0; s < swags; s++) {
+          const x0 = padX + s * swagW
+          const x1 = x0 + swagW
+          const cx = (x0 + x1) * 0.5
+          if (s === 0) ctx.moveTo(x0, 1.5)
+          ctx.quadraticCurveTo(cx, 9.2, x1, 1.5)
+        }
+        ctx.stroke()
+
+        // Glowing miniature teardrop bulbs along each swag
+        const bulbsPerSwag = 3
+        let bulbIndex = 0
+        for (let s = 0; s < swags; s++) {
+          const x0 = padX + s * swagW
+          const x1 = x0 + swagW
+          const cx = (x0 + x1) * 0.5
+          for (let b = 1; b <= bulbsPerSwag; b++) {
+            const t = b / (bulbsPerSwag + 1)
+            const u = 1 - t
+            const bx = u * u * x0 + 2 * u * t * cx + t * t * x1
+            const by = u * u * 1.5 + 2 * u * t * 9.2 + t * t * 1.5
+            const color = bulbColors[bulbIndex % bulbColors.length]
+            const speed = isEve ? 1.45 : 2.9
+            const pulse = 0.52 + 0.48 * Math.sin(elapsed * speed + bulbIndex * 0.95)
+
+            // Soft halo bloom
+            const glowR = isEve ? 7.5 : 8.2
+            const halo = ctx.createRadialGradient(bx, by + 2.4, 0.4, bx, by + 2.4, glowR)
+            halo.addColorStop(0, color)
+            halo.addColorStop(1, 'rgba(255, 224, 130, 0)')
+            ctx.save()
+            ctx.globalAlpha = pulse * (dark ? 0.52 : 0.34)
+            ctx.fillStyle = halo
+            ctx.beginPath()
+            ctx.arc(bx, by + 2.4, glowR, 0, Math.PI * 2)
+            ctx.fill()
+            ctx.restore()
+
+            // Tiny metal bulb cap
+            ctx.fillStyle = dark ? '#3f4c5e' : '#4b5a6e'
+            ctx.fillRect(bx - 0.9, by - 0.2, 1.8, 1.5)
+
+            // Glowing bulb glass
+            ctx.save()
+            ctx.globalAlpha = 0.72 + pulse * 0.28
+            ctx.fillStyle = color
+            ctx.beginPath()
+            ctx.ellipse(bx, by + 2.6, 1.55, 2.15, 0, 0, Math.PI * 2)
+            ctx.fill()
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.85)'
+            ctx.beginPath()
+            ctx.arc(bx - 0.4, by + 2.0, 0.45, 0, Math.PI * 2)
+            ctx.fill()
+            ctx.restore()
+
+            bulbIndex += 1
+          }
+        }
+
+        // 3. Top-right corner holly cluster (+ festive velvet bow & tiny golden bell on Christmas Day)
+        ctx.save()
+        ctx.globalAlpha = dark ? 0.88 : 0.82
+        drawHollyLeaf(width - 14, 11, Math.PI * 0.72, 12.5)
+        drawHollyLeaf(width - 11, 13, Math.PI * 1.06, 11.5)
+        drawHollyLeaf(width - 10, 14, Math.PI * 0.42, 10.5)
+        drawBerry(width - 13.5, 11.5, 1.9)
+        drawBerry(width - 10.5, 13.5, 1.75)
+        drawBerry(width - 14.5, 14.5, 1.6)
+
+        if (!isEve) {
+          // Tiny golden jingle bell & crimson ribbon bow on Christmas Day
+          const bellSwing = Math.sin(elapsed * 2.6) * 0.1
+          ctx.save()
+          ctx.translate(width - 12.5, 14.5)
+          ctx.rotate(bellSwing)
+          ctx.fillStyle = '#f5c24c'
+          ctx.beginPath()
+          ctx.arc(0, 4.5, 2.7, 0, Math.PI * 2)
+          ctx.fill()
+          ctx.strokeStyle = '#b47a12'
+          ctx.lineWidth = 0.6
+          ctx.stroke()
+          ctx.fillStyle = '#fff5cc'
+          ctx.beginPath()
+          ctx.arc(-0.8, 3.7, 0.7, 0, Math.PI * 2)
+          ctx.fill()
+          ctx.restore()
+
+          // Velvet red mini bow above berries
+          ctx.fillStyle = '#e03131'
+          ctx.beginPath()
+          ctx.ellipse(width - 15.5, 9.6, 2.8, 1.4, -0.35, 0, Math.PI * 2)
+          ctx.ellipse(width - 10.0, 9.6, 2.8, 1.4, 0.35, 0, Math.PI * 2)
+          ctx.fill()
+          ctx.fillStyle = '#ffd966'
+          ctx.beginPath()
+          ctx.arc(width - 12.8, 9.8, 1.0, 0, Math.PI * 2)
+          ctx.fill()
+        }
+
+        // 4. Bottom-left subtle holly sprig (tucked snugly into outer corner arc, clearing the '+' button cleanly)
+        drawHollyLeaf(7.5, height - 6.5, -Math.PI * 0.14, 7.6)
+        drawHollyLeaf(6.2, height - 8.2, -Math.PI * 0.58, 7.0)
+        drawBerry(7.5, height - 6.8, 1.3)
+        drawBerry(9.6, height - 5.8, 1.15)
+        ctx.restore()
+
+        // 5. Fine deterministic golden stardust in corners
+        const rand = mulberry32(isEve ? 20261224 : 20261225)
+        for (let i = 0; i < 42; i++) {
+          const onRight = i < 28
+          const rx = Math.pow(rand(), 1.7) * (onRight ? 130 : 88)
+          const ry = Math.pow(rand(), 1.6) * (onRight ? 54 : 42)
+          const dx = onRight ? width - 2 - rx : 2 + rx
+          const dy = onRight ? 2 + ry : height - 2 - ry
+          const r = 0.55 + rand() * 0.9
+          const twinkle = 0.4 + 0.6 * Math.sin(elapsed * 2.2 + i * 1.3)
+          ctx.fillStyle = isEve
+            ? dark
+              ? `rgba(255, 228, 152, ${(0.38 * twinkle).toFixed(3)})`
+              : `rgba(208, 148, 36, ${(0.28 * twinkle).toFixed(3)})`
+            : dark
+              ? `rgba(255, 218, 128, ${(0.36 * twinkle).toFixed(3)})`
+              : `rgba(216, 86, 86, ${(0.22 * twinkle).toFixed(3)})`
+          ctx.beginPath()
+          ctx.arc(dx, dy, r, 0, Math.PI * 2)
+          ctx.fill()
+        }
+      }
+
+      rafId = requestAnimationFrame(renderFrame)
+    }
+
+    rafId = requestAnimationFrame(renderFrame)
+    return () => {
+      cancelAnimationFrame(rafId)
+      ro?.disconnect()
+    }
+  }, [variant, dark])
+
+  return <canvas ref={canvasRef} className="dsh-sfx-rain-border" aria-hidden="true" />
+}
+
 export function ComposerCornerDecor({ effect, dark }: CornerDecorProps) {
   if (effect === 'rain') {
     return (
@@ -615,6 +877,14 @@ export function ComposerCornerDecor({ effect, dark }: CornerDecorProps) {
     return (
       <div className="dsh-sfx-corners" aria-hidden="true" data-corner-effect="snow">
         <SnowFrostBorderCanvas dark={dark} />
+      </div>
+    )
+  }
+
+  if (effect === 'christmas-eve' || effect === 'christmas') {
+    return (
+      <div className="dsh-sfx-corners" aria-hidden="true" data-corner-effect={effect}>
+        <ChristmasBorderCanvas variant={effect} dark={dark} />
       </div>
     )
   }

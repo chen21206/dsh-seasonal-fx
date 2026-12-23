@@ -4,7 +4,16 @@ import z from '@deepseek-ai/schemastery'
 export const name = 'dsh-seasonal-fx'
 
 export interface SeasonalFxHostConfig {
-  defaultMode?: 'auto' | 'snow' | 'rain' | 'sakura' | 'firefly' | 'autumn' | 'off'
+  defaultMode?:
+    | 'auto'
+    | 'snow'
+    | 'christmas-eve'
+    | 'christmas'
+    | 'rain'
+    | 'sakura'
+    | 'firefly'
+    | 'autumn'
+    | 'off'
   density?: 'low' | 'medium' | 'high'
   city?: string
   weatherEnabled?: boolean
@@ -13,7 +22,7 @@ export interface SeasonalFxHostConfig {
 
 export const Config: z<SeasonalFxHostConfig> = z.object({
   defaultMode: z
-    .union(['auto', 'snow', 'rain', 'sakura', 'firefly', 'autumn', 'off'])
+    .union(['auto', 'snow', 'christmas-eve', 'christmas', 'rain', 'sakura', 'firefly', 'autumn', 'off'])
     .default('auto'),
   density: z.union(['low', 'medium', 'high']).default('medium'),
   city: z.string().default(''),

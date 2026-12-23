@@ -1,11 +1,17 @@
+import { drawSantaSleigh, getLeftPropLayout } from './christmasArt'
 import {
   BURST_GIFT_PALETTES,
   drawGiftBoxSprite,
   getChristmasTreeLayout,
   renderSceneProps,
   type GiftBoxPalette,
+  type WinterSceneVariant,
 } from './sceneProps'
 import type { DensityLevel, EffectKind, GrowthSpeed } from './types'
+
+function isSnowFamily(effect: EffectKind): effect is WinterSceneVariant {
+  return effect === 'snow' || effect === 'christmas-eve' || effect === 'christmas'
+}
 
 export interface EffectRenderOptions {
   effect: EffectKind
@@ -170,6 +176,8 @@ const GROWTH_SPEED_MULTIPLIER: Record<GrowthSpeed, number> = {
 
 const BASE_COUNT: Record<EffectKind, number> = {
   snow: 36,
+  'christmas-eve': 42,
+  christmas: 46,
   rain: 46,
   sakura: 24,
   firefly: 20,
@@ -182,6 +190,8 @@ const MAX_SETTLED_ITEMS = 32
 /** Strict global caps so idle accumulation stays subtle and never blocks chat text. */
 const HARD_CAP: Record<EffectKind, number> = {
   snow: 8.5,
+  'christmas-eve': 8.5,
+  christmas: 8.5,
   rain: 4.2,
   sakura: 12.0,
   autumn: 13.0,
@@ -197,6 +207,10 @@ function pick<T>(arr: readonly T[]): T {
 }
 
 const SNOW_COLORS_LIGHT = ['#7ea7d8', '#90b6e2', '#6e9ad1', '#a2c3e8'] as const
+const EVE_STAR_COLORS_DARK = ['#ffe599', '#ffd166', '#fff2cc', '#fbbf24'] as const
+const EVE_STAR_COLORS_LIGHT = ['#d99b26', '#e0a938', '#c88719'] as const
+const XMAS_ACCENT_COLORS_DARK = ['#ff5964', '#ffd966', '#4ade80', '#ff85a1'] as const
+const XMAS_ACCENT_COLORS_LIGHT = ['#d6303d', '#d99b1e', '#269452', '#e04f7b'] as const
 const SAKURA_COLORS_DARK = ['#ffd1e3', '#ffb7d2', '#ffe4ef', '#f39bbf', '#e787af'] as const
 const SAKURA_COLORS_LIGHT = ['#f48fb1', '#f06292', '#f8bbd0', '#ec6d9a', '#e377a2'] as const
 
@@ -219,6 +233,34 @@ export class SeasonalParticleEngine {
   private grassBlades: GrassBlade[] = []
   private burstGifts: BurstGift[] = []
   private treeShakeElapsed: number | null = null
+  private leftInteractElapsed: number | null = null
+  private sleigh: {
+    active: boolean
+    x: number
+    y: number
+    direction: 1 | -1
+    speed: number
+    baseY: number
+    arcAmp: number
+    pitch: number
+    cooldown: number
+    dropsLeft: number
+    nextDropX: number
+    sparkleTimer: number
+  } = {
+    active: false,
+    x: -100,
+    y: 42,
+    direction: 1,
+    speed: 108,
+    baseY: 42,
+    arcAmp: 12,
+    pitch: 0,
+    cooldown: 0.9,
+    dropsLeft: 0,
+    nextDropX: 0,
+    sparkleTimer: 0,
+  }
   private grassStopRatio = 0.38 // randomly chosen in 0.30..0.45
   private grassGrowthStopped = false
   private grassIdleClock = 0
@@ -260,6 +302,9 @@ export class SeasonalParticleEngine {
       this.splashes = []
       this.burstGifts = []
       this.treeShakeElapsed = null
+      this.leftInteractElapsed = null
+      this.sleigh.active = false
+      this.sleigh.cooldown = 0.9
       this.resetAccumulation(false)
       this.rebuild()
       return
@@ -289,7 +334,7 @@ export class SeasonalParticleEngine {
     }
 
     const { effect } = this.options
-    if (effect === 'snow' || effect === 'sakura' || effect === 'autumn') {
+    if (isSnowFamily(effect) || effect === 'sakura' || effect === 'autumn') {
       const burstCount = Math.min(16, Math.max(6, Math.round(this.getMaxPileHeight() * 1.1)))
       for (let i = 0; i < burstCount; i++) {
         const x = rand(24, this.width - 24)
@@ -312,7 +357,7 @@ export class SeasonalParticleEngine {
    * outward in arcs. Thin snow lets them bounce 1–2 times; thick snow (>= 50% cap) cushions them softly.
    */
   triggerTreeBurst(): void {
-    if (this.options.effect !== 'snow' || this.options.sceneProps === false) return
+    if (!isSnowFamily(this.options.effect) || this.options.sceneProps === false) return
     const tree = getChristmasTreeLayout(this.width)
     if (!tree.visible) return
 
@@ -321,24 +366,70 @@ export class SeasonalParticleEngine {
     const treeBaseY = this.platformY(tree.x) - (this.cornerTaper(tree.x) > 0 ? this.samplePileAt(tree.x) : 0)
     const originY = treeBaseY - 34 * tree.scale
     const giftCount = 3 + Math.floor(Math.random() * 3) // 3–5 gifts
+    this.spawnLootGiftsFromPoint(tree.x, originY, giftCount, tree.scale, -195, 285)
+    this.spawnSnowPuff(tree.x, originY - 6 * tree.scale, 8, true)
+  }
 
-    // Spread launch velocities across distinct horizontal lanes so boxes fan out like RPG loot drops
-    const lanes: number[] = []
+  /** Clicking the left holiday prop (Eve lantern/apple or Christmas gingerbread) triggers a festive reaction. */
+  triggerLeftPropInteract(): void {
+    const { effect } = this.options
+    if ((effect !== 'christmas-eve' && effect !== 'christmas') || this.options.sceneProps === false) return
+    const leftProp = getLeftPropLayout(this.width, effect)
+    if (!leftProp.visible) return
+
+    this.leftInteractElapsed = 0
+    const baseY = this.platformY(leftProp.x) - (this.cornerTaper(leftProp.x) > 0 ? this.samplePileAt(leftProp.x) : 0)
+    const count = effect === 'christmas' ? 12 : 10
+    for (let i = 0; i < count; i++) {
+      const p = this.spawn(false)
+      p.x = leftProp.x + rand(-14, 14)
+      p.y = baseY - rand(12, 34) * leftProp.scale
+      p.vx = rand(-64, 72)
+      p.vy = rand(-98, -32)
+      p.size = rand(1.6, 2.8)
+      p.color =
+        effect === 'christmas'
+          ? pick(this.options.dark ? XMAS_ACCENT_COLORS_DARK : XMAS_ACCENT_COLORS_LIGHT)
+          : pick(this.options.dark ? EVE_STAR_COLORS_DARK : EVE_STAR_COLORS_LIGHT)
+      p.leafVariant = 1 // render as festive sparkle star
+      p.burst = true
+      p.life = 0
+      p.maxLife = rand(0.55, 0.98)
+      this.particles.push(p)
+    }
+  }
+
+  /** Clicking Santa's flying sleigh drops 3–4 bonus airborne gift boxes + golden stardust! */
+  tryClickSleigh(localX: number, localY: number): boolean {
+    if (!this.sleigh.active || this.options.sceneProps === false) return false
+    if (Math.abs(localX - this.sleigh.x) <= 44 && Math.abs(localY - this.sleigh.y) <= 22) {
+      const count = 3 + Math.floor(Math.random() * 2) // 3–4 gifts
+      this.spawnLootGiftsFromPoint(this.sleigh.x, this.sleigh.y + 4, count, 0.96, -120, 240, -90, -25)
+      this.spawnSnowPuff(this.sleigh.x, this.sleigh.y, 12, true)
+      return true
+    }
+    return false
+  }
+
+  private spawnLootGiftsFromPoint(
+    originX: number,
+    originY: number,
+    giftCount: number,
+    scale: number,
+    vxStart: number,
+    vxSpan: number,
+    vyMin = -225,
+    vyMax = -148,
+  ): void {
     for (let i = 0; i < giftCount; i++) {
       const t = giftCount === 1 ? 0.5 : i / (giftCount - 1)
-      // Favor left-upward & upward-right spread so boxes stay visible on the composer top edge
-      const vxBase = -195 + t * 285
-      lanes.push(vxBase + rand(-22, 22))
-    }
-
-    for (let i = 0; i < giftCount; i++) {
-      const w = rand(7.8, 10.6) * tree.scale
-      const h = rand(6.8, 9.2) * tree.scale
-      const vx = lanes[i]
-      const vy = rand(-225, -148)
+      const vx = vxStart + t * vxSpan + rand(-20, 20)
+      const vy = rand(vyMin, vyMax)
+      const w = rand(7.8, 10.6) * scale
+      const h = rand(6.8, 9.2) * scale
       this.burstGifts.push({
-        x: tree.x + rand(-9, 9) * tree.scale,
-        y: originY + rand(-14, 6) * tree.scale,
+        x: originX + rand(-8, 8) * scale,
+        y: originY + rand(-10, 6) * scale,
         vx,
         vy,
         w,
@@ -363,9 +454,6 @@ export class SeasonalParticleEngine {
     while (this.burstGifts.length > MAX_BURST_GIFTS) {
       this.burstGifts.shift()
     }
-
-    // Shake loose a crisp puff of snow & golden tree sparkles
-    this.spawnSnowPuff(tree.x, originY - 6 * tree.scale, 8, true)
   }
 
   private spawnSnowPuff(x: number, y: number, count: number, withGold = false): void {
@@ -490,7 +578,7 @@ export class SeasonalParticleEngine {
     }
 
     // Snow, Sakura, Autumn: pop 3–4 simultaneous sprays across the bar and clear within ~4–5 keypresses
-    const sprayPerSpot = effect === 'snow' ? 3 : 2
+    const sprayPerSpot = isSnowFamily(effect) ? 3 : 2
     const spotCenters: number[] = []
     for (const ratio of spots) {
       const x = ratio * this.width
@@ -776,7 +864,7 @@ export class SeasonalParticleEngine {
     const effect = this.options.effect
     const cap = HARD_CAP[effect]
     const baseThickness =
-      effect === 'snow'
+      isSnowFamily(effect)
         ? 1.9
         : effect === 'sakura' || effect === 'autumn'
           ? 2.2
@@ -934,6 +1022,18 @@ export class SeasonalParticleEngine {
     switch (effect) {
       case 'snow':
         return dark ? '#eef6ff' : pick(SNOW_COLORS_LIGHT)
+      case 'christmas-eve':
+        return Math.random() < 0.28
+          ? pick(dark ? EVE_STAR_COLORS_DARK : EVE_STAR_COLORS_LIGHT)
+          : dark
+            ? '#eef6ff'
+            : pick(SNOW_COLORS_LIGHT)
+      case 'christmas':
+        return Math.random() < 0.28
+          ? pick(dark ? XMAS_ACCENT_COLORS_DARK : XMAS_ACCENT_COLORS_LIGHT)
+          : dark
+            ? '#eef6ff'
+            : pick(SNOW_COLORS_LIGHT)
       case 'rain':
         return dark ? '#9ecbff' : '#4a80bf'
       case 'sakura':
@@ -954,25 +1054,33 @@ export class SeasonalParticleEngine {
 
     switch (effect) {
       case 'snow':
+      case 'christmas-eve':
+      case 'christmas': {
+        const isHolidayAccent =
+          effect !== 'snow' &&
+          color !== '#eef6ff' &&
+          !(SNOW_COLORS_LIGHT as readonly string[]).includes(color)
         return {
           x: rand(0, w),
           y,
           vx: rand(-7, 9) * windFactor,
-          vy: rand(14, 30),
-          // Tiny delicate snow specks matching Antigravity reference
-          size: rand(0.9, 2.0),
-          alpha: rand(0.42, 0.88),
+          vy: effect === 'christmas-eve' ? rand(11, 24) : rand(14, 30),
+          // Tiny delicate snow specks matching Antigravity reference; slightly larger festive sparkles
+          size: isHolidayAccent ? rand(1.5, 2.7) : rand(0.9, 2.0),
+          alpha: isHolidayAccent ? rand(0.62, 0.96) : rand(0.42, 0.88),
           phase: rand(0, Math.PI * 2),
           speed: rand(0.8, 1.6),
-          rotation: 0,
-          spin: 0,
+          rotation: rand(0, Math.PI * 2),
+          spin: isHolidayAccent ? rand(-1.8, 1.8) : 0,
           tilt: 0,
           tiltSpeed: 0,
           color,
           life: 0,
           maxLife: 1,
-          leafVariant: 0,
+          // 0 = regular snowflake, 1 = 4-point twinkling Eve gold star / Christmas sparkle star
+          leafVariant: isHolidayAccent ? 1 : 0,
         }
+      }
 
       case 'rain':
         return {
@@ -1222,30 +1330,32 @@ export class SeasonalParticleEngine {
         p.vx *= Math.max(0, 1 - 6 * clampedDt)
         p.spin *= Math.max(0, 1 - 6 * clampedDt)
         p.x += p.vx * clampedDt
-        p.y += (effect === 'snow' ? 2.2 : 3.2) * clampedDt
+        const snowLike = isSnowFamily(effect)
+        p.y += (snowLike ? 2.2 : 3.2) * clampedDt
         p.rotation += p.spin * clampedDt
-        p.alpha -= (effect === 'snow' ? 1.85 : 0.92) * clampedDt
+        p.alpha -= (snowLike ? 1.85 : 0.92) * clampedDt
         if (p.alpha <= 0.02) {
           this.particles[i] = this.spawn(false)
         }
         continue
       }
 
-      // Snow, Sakura, Autumn
+      // Snow / Christmas, Sakura, Autumn
+      const snowLike = isSnowFamily(effect)
       p.phase += p.speed * clampedDt
       p.rotation += p.spin * clampedDt
       p.tilt += p.tiltSpeed * clampedDt
-      const sway = effect === 'snow' ? Math.sin(p.phase) * 14 : Math.sin(p.phase) * 24
+      const sway = snowLike ? Math.sin(p.phase) * 14 : Math.sin(p.phase) * 24
       p.x += (p.vx + sway) * clampedDt
       p.y += p.vy * clampedDt
 
       const surfaceY = this.platformY(p.x) - this.samplePileAt(p.x)
       if (p.y >= surfaceY) {
         const depositAmount =
-          effect === 'snow' ? p.size * 0.045 : effect === 'sakura' ? 0.6 : 0.68
+          snowLike ? p.size * 0.045 : effect === 'sakura' ? 0.6 : 0.68
         const settledInPlace = this.depositAt(p.x, depositAmount, p)
 
-        if (effect === 'snow' && Math.random() < 0.25 && this.splashes.length < 16) {
+        if (snowLike && Math.random() < 0.25 && this.splashes.length < 16) {
           this.splashes.push({
             x: p.x,
             y: surfaceY,
@@ -1320,6 +1430,14 @@ export class SeasonalParticleEngine {
         this.treeShakeElapsed = null
       }
     }
+    if (this.leftInteractElapsed !== null) {
+      this.leftInteractElapsed += dt
+      if (this.leftInteractElapsed >= 0.95) {
+        this.leftInteractElapsed = null
+      }
+    }
+
+    this.stepSleigh(dt)
 
     if (this.burstGifts.length === 0) return
 
@@ -1647,7 +1765,7 @@ export class SeasonalParticleEngine {
       return
     }
 
-    if (effect === 'snow') {
+    if (isSnowFamily(effect)) {
       const xs = this.buildEdgeSampleXs()
       ctx.save()
       ctx.beginPath()
@@ -1796,6 +1914,76 @@ export class SeasonalParticleEngine {
     }
   }
 
+  private stepSleigh(dt: number): void {
+    const { effect } = this.options
+    const enabled = (effect === 'christmas-eve' || effect === 'christmas') && this.options.sceneProps !== false
+    if (!enabled || this.width < 280) {
+      this.sleigh.active = false
+      return
+    }
+
+    const s = this.sleigh
+    if (!s.active) {
+      s.cooldown -= dt
+      if (s.cooldown <= 0) {
+        s.direction = Math.random() < 0.5 ? 1 : -1
+        s.x = s.direction === 1 ? -68 : this.width + 68
+        s.baseY = rand(56, 68)
+        s.arcAmp = rand(8, 13)
+        s.y = s.baseY
+        s.speed = effect === 'christmas-eve' ? rand(86, 108) : rand(100, 126)
+        s.dropsLeft = Math.random() < 0.55 ? 2 : 1
+        s.nextDropX = rand(this.width * 0.24, this.width * 0.72)
+        s.sparkleTimer = 0
+        s.pitch = 0
+        s.active = true
+      }
+      return
+    }
+
+    const prevY = s.y
+    s.x += s.direction * s.speed * dt
+    const progress = Math.max(0, Math.min(1, s.x / Math.max(1, this.width)))
+    s.y = s.baseY - Math.sin(progress * Math.PI) * s.arcAmp + Math.sin(this.elapsed * 3.4) * 2.2
+    const dy = (s.y - prevY) / Math.max(0.001, dt)
+    s.pitch = Math.max(-0.22, Math.min(0.22, (dy / s.speed) * 0.45 * s.direction))
+
+    // Golden magic stardust wake trailing behind the sleigh
+    s.sparkleTimer += dt
+    if (s.sparkleTimer >= 0.045) {
+      s.sparkleTimer = 0
+      const p = this.spawn(false)
+      p.x = s.x - s.direction * rand(18, 30)
+      p.y = s.y + rand(-3, 6)
+      p.vx = -s.direction * rand(12, 32)
+      p.vy = rand(-10, 18)
+      p.size = rand(1.4, 2.5)
+      p.color = pick(this.options.dark ? EVE_STAR_COLORS_DARK : EVE_STAR_COLORS_LIGHT)
+      p.leafVariant = 1
+      p.burst = true
+      p.life = 0
+      p.maxLife = rand(0.65, 1.15)
+      this.particles.push(p)
+    }
+
+    // Mid-flight surprise airdrop of 1–2 gift boxes
+    const passedDrop =
+      (s.direction === 1 && s.x >= s.nextDropX) || (s.direction === -1 && s.x <= s.nextDropX)
+    if (s.dropsLeft > 0 && passedDrop) {
+      s.dropsLeft -= 1
+      this.spawnLootGiftsFromPoint(s.x - s.direction * 14, s.y + 4, 1, 0.92, s.direction * 25, 0, -55, -20)
+      s.nextDropX =
+        s.direction === 1
+          ? Math.min(this.width * 0.82, s.x + rand(75, 150))
+          : Math.max(this.width * 0.18, s.x - rand(75, 150))
+    }
+
+    if ((s.direction === 1 && s.x > this.width + 80) || (s.direction === -1 && s.x < -80)) {
+      s.active = false
+      s.cooldown = effect === 'christmas-eve' ? rand(10, 15) : rand(12, 18)
+    }
+  }
+
   private renderBurstGifts(ctx: CanvasRenderingContext2D, dark: boolean): void {
     if (this.burstGifts.length === 0) return
 
@@ -1939,20 +2127,55 @@ export class SeasonalParticleEngine {
 
     this.renderAccumulation(ctx)
 
-    if (effect === 'snow' && this.options.sceneProps !== false) {
+    if (isSnowFamily(effect) && this.options.sceneProps !== false) {
+      if (this.sleigh.active) {
+        const s = this.sleigh
+        const sleighScale = this.width < 380 ? 0.72 : 0.86
+        drawSantaSleigh(ctx, s.x, s.y, sleighScale, s.direction, s.pitch, this.elapsed, dark)
+      }
       renderSceneProps(ctx, {
+        effect,
         width: this.width,
         elapsed: this.elapsed,
         dark,
         surfaceY: (x) => this.platformY(x) - (this.cornerTaper(x) > 0 ? this.samplePileAt(x) : 0),
         treeShakeElapsed: this.treeShakeElapsed,
+        leftInteractElapsed: this.leftInteractElapsed,
       })
       this.renderBurstGifts(ctx, dark)
     }
 
     for (const p of this.particles) {
-      if (effect === 'snow') {
+      if (isSnowFamily(effect)) {
         ctx.save()
+        if (p.leafVariant === 1) {
+          // Festive 4-point twinkling star sparkle (Christmas Eve gold dust / Christmas colored stars)
+          const twinkle = 0.65 + 0.35 * Math.sin(this.elapsed * 5.2 + p.phase)
+          const r = p.size * (dark ? 1.35 : 1.45)
+          ctx.globalAlpha = Math.min(1, p.alpha * twinkle)
+          ctx.translate(p.x, p.y)
+          ctx.rotate(p.rotation)
+          if (dark) {
+            const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, r * 2.2)
+            halo.addColorStop(0, p.color)
+            halo.addColorStop(1, 'rgba(255, 224, 130, 0)')
+            ctx.fillStyle = halo
+            ctx.beginPath()
+            ctx.arc(0, 0, r * 2.2, 0, Math.PI * 2)
+            ctx.fill()
+          }
+          ctx.fillStyle = p.color
+          ctx.beginPath()
+          ctx.moveTo(0, -r)
+          ctx.quadraticCurveTo(r * 0.18, -r * 0.18, r, 0)
+          ctx.quadraticCurveTo(r * 0.18, r * 0.18, 0, r)
+          ctx.quadraticCurveTo(-r * 0.18, r * 0.18, -r, 0)
+          ctx.quadraticCurveTo(-r * 0.18, -r * 0.18, 0, -r)
+          ctx.closePath()
+          ctx.fill()
+          ctx.restore()
+          continue
+        }
         if (dark) {
           ctx.globalAlpha = p.alpha
           const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.size)

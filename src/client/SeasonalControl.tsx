@@ -6,6 +6,8 @@ import type { DensityLevel, EffectKind, EffectMode, GrowthSpeed } from './types'
 const MODE_OPTIONS: ReadonlyArray<{ value: EffectMode; label: string; icon: string }> = [
   { value: 'auto', label: '自动', icon: '✨' },
   { value: 'snow', label: '飘雪', icon: '❄️' },
+  { value: 'christmas-eve', label: '平安夜', icon: '🌟' },
+  { value: 'christmas', label: '圣诞节', icon: '🎄' },
   { value: 'rain', label: '细雨', icon: '🌧️' },
   { value: 'sakura', label: '樱花', icon: '🌸' },
   { value: 'firefly', label: '萤火', icon: '🪲' },
@@ -30,6 +32,10 @@ function iconForEffect(effect: EffectKind | null): string {
   switch (effect) {
     case 'snow':
       return '❄️'
+    case 'christmas-eve':
+      return '🌟'
+    case 'christmas':
+      return '🎄'
     case 'rain':
       return '🌧️'
     case 'sakura':
