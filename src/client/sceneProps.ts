@@ -1,6 +1,14 @@
-import { drawChristmasLeftCorner, drawEveLampAndApple, getLeftPropLayout } from './christmasArt'
+import {
+  drawChristmasLeftCorner,
+  drawEveCrescentSky,
+  drawEveLampAndApple,
+  drawReindeerCompanion,
+  drawSantaClaus,
+  getHolidayStageLayout,
+} from './festivals/christmasProps'
+import type { WinterSceneVariant } from './festivals'
 
-export type WinterSceneVariant = 'snow' | 'christmas-eve' | 'christmas'
+export type { WinterSceneVariant }
 
 export interface ScenePropsRenderContext {
   effect: WinterSceneVariant
@@ -10,6 +18,10 @@ export interface ScenePropsRenderContext {
   surfaceY: (x: number) => number
   /** Seconds elapsed since the tree was clicked (null when idle). */
   treeShakeElapsed?: number | null
+  /** Seconds elapsed since Santa was clicked (null when idle). */
+  santaInteractElapsed?: number | null
+  /** Seconds elapsed since Rudolph reindeer was clicked (null when idle). */
+  reindeerInteractElapsed?: number | null
   /** Seconds elapsed since the left festive prop was clicked (null when idle). */
   leftInteractElapsed?: number | null
 }
@@ -23,17 +35,7 @@ export interface ChristmasTreeLayout {
 }
 
 export function getChristmasTreeLayout(width: number): ChristmasTreeLayout {
-  if (width < 220) {
-    return { visible: false, scale: 1, x: width - 54, hitWidth: 44, hitHeight: 70 }
-  }
-  const scale = width < 340 ? 0.84 : 1
-  return {
-    visible: true,
-    scale,
-    x: width - 54 * scale,
-    hitWidth: Math.round(46 * scale),
-    hitHeight: Math.round(72 * scale),
-  }
+  return getHolidayStageLayout(width, 'snow').tree
 }
 
 function drawStar(
@@ -57,23 +59,23 @@ function drawStar(
 }
 
 export function renderSceneProps(ctx: CanvasRenderingContext2D, rc: ScenePropsRenderContext): void {
-  const tree = getChristmasTreeLayout(rc.width)
-  if (!tree.visible) return
+  const layout = getHolidayStageLayout(rc.width, rc.effect)
+  if (!layout.tree.visible) return
 
-  const { scale, x: treeX } = tree
-  const snowmanX = rc.width - 102 * scale
-  const treeBaseY = rc.surfaceY(treeX) + 0.5
+  // Christmas Eve dreamy golden crescent moon & evening stars in upper sky
+  if (rc.effect === 'christmas-eve') {
+    drawEveCrescentSky(ctx, rc.width, rc.elapsed, rc.dark)
+  }
 
-  // Left-side holiday scene props for Christmas Eve & Christmas Day
-  const leftProp = getLeftPropLayout(rc.width, rc.effect)
-  if (leftProp.visible) {
-    const leftBaseY = rc.surfaceY(leftProp.x) + 0.5
+  // Far-left cluster in the right-side village vignette (Eve lantern+apple / Christmas gingerbread+stocking+cane)
+  if (layout.leftCluster.visible) {
+    const leftBaseY = rc.surfaceY(layout.leftCluster.x) + 0.5
     if (rc.effect === 'christmas-eve') {
       drawEveLampAndApple(
         ctx,
-        leftProp.x,
+        layout.leftCluster.x,
         leftBaseY,
-        leftProp.scale,
+        layout.leftCluster.scale,
         rc.elapsed,
         rc.dark,
         rc.leftInteractElapsed ?? null,
@@ -81,9 +83,9 @@ export function renderSceneProps(ctx: CanvasRenderingContext2D, rc: ScenePropsRe
     } else if (rc.effect === 'christmas') {
       drawChristmasLeftCorner(
         ctx,
-        leftProp.x,
+        layout.leftCluster.x,
         leftBaseY,
-        leftProp.scale,
+        layout.leftCluster.scale,
         rc.elapsed,
         rc.dark,
         rc.leftInteractElapsed ?? null,
@@ -91,9 +93,38 @@ export function renderSceneProps(ctx: CanvasRenderingContext2D, rc: ScenePropsRe
     }
   }
 
+  // Resident adorable Rudolph reindeer companion (both Christmas Eve & Christmas Day)
+  if (layout.reindeer.visible) {
+    drawReindeerCompanion(
+      ctx,
+      layout.reindeer.x,
+      rc.surfaceY(layout.reindeer.x) + 0.5,
+      layout.reindeer.scale,
+      rc.elapsed,
+      rc.dark,
+      rc.reindeerInteractElapsed ?? null,
+    )
+  }
+
+  // Resident cheerful Santa Claus with plump gift sack (Christmas Day hero)
+  if (layout.santa.visible) {
+    drawSantaClaus(
+      ctx,
+      layout.santa.x,
+      rc.surfaceY(layout.santa.x) + 0.5,
+      layout.santa.scale,
+      rc.elapsed,
+      rc.dark,
+      rc.santaInteractElapsed ?? null,
+    )
+  }
+
+  const { scale, x: treeX } = layout.tree
+  const treeBaseY = rc.surfaceY(treeX) + 0.5
+
   drawChristmasTree(ctx, treeX, treeBaseY, scale, rc.elapsed, rc.dark, rc.treeShakeElapsed ?? null, rc.effect)
   drawGiftBoxes(ctx, treeX, treeBaseY, scale, rc.dark, rc.effect)
-  drawSnowman(ctx, snowmanX, rc.surfaceY(snowmanX) + 0.5, scale, rc.elapsed, rc.dark, rc.effect !== 'snow')
+  drawSnowman(ctx, layout.snowmanX, rc.surfaceY(layout.snowmanX) + 0.5, scale, rc.elapsed, rc.dark, rc.effect !== 'snow')
 }
 
 function drawChristmasTree(

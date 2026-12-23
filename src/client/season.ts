@@ -1,3 +1,4 @@
+import { FESTIVAL_ACTIVITY_WINDOWS } from './festivals'
 import type {
   ActivityWindow,
   EffectKind,
@@ -12,22 +13,7 @@ import type {
  * or the user manually selects an effect).
  */
 export const DEFAULT_ACTIVITY_WINDOWS: readonly ActivityWindow[] = [
-  {
-    id: 'christmas-eve',
-    label: '平安夜限定',
-    kind: 'holiday',
-    effect: 'christmas-eve',
-    startsAt: '12-24',
-    expiresAt: '12-24',
-  },
-  {
-    id: 'christmas-day',
-    label: '圣诞节限定',
-    kind: 'holiday',
-    effect: 'christmas',
-    startsAt: '12-25',
-    expiresAt: '12-25',
-  },
+  ...FESTIVAL_ACTIVITY_WINDOWS,
   {
     id: 'winter-snow',
     label: '冬季飘雪季',

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { getLeftPropLayout } from './christmasArt'
 import { ComposerCornerDecor } from './ComposerCornerDecor'
 import { SeasonalParticleEngine } from './effects'
-import { getChristmasTreeLayout } from './sceneProps'
+import { isWinterSceneEffect } from './festivals'
+import { getHolidayStageLayout } from './festivals/christmasProps'
 import type { SeasonalFxStore } from './store'
 
 function isDarkBackground(bg: string): boolean | null {
@@ -322,12 +322,11 @@ export function createSeasonalOverlay(store: SeasonalFxStore) {
 
     if (!activeEffect || reducedMotion) return null
 
-    const isWinterFamily =
-      activeEffect === 'snow' || activeEffect === 'christmas-eve' || activeEffect === 'christmas'
     const propsEnabled = snap.prefs.sceneProps ?? true
-    const treeLayout = isWinterFamily && propsEnabled ? getChristmasTreeLayout(stageWidth) : null
-    const leftPropLayout =
-      isWinterFamily && propsEnabled ? getLeftPropLayout(stageWidth, activeEffect) : null
+    const stageLayout =
+      isWinterSceneEffect(activeEffect) && propsEnabled
+        ? getHolidayStageLayout(stageWidth, activeEffect)
+        : null
 
     return (
       <>
@@ -339,32 +338,62 @@ export function createSeasonalOverlay(store: SeasonalFxStore) {
           data-seasonal-source={snap.resolved.source}
         >
           <canvas ref={canvasRef} className="dsh-sfx-canvas" aria-hidden="true" />
-          {leftPropLayout?.visible && (
+          {stageLayout?.leftCluster.visible && (
             <button
               type="button"
               className="dsh-sfx-tree-hitbox"
               title={activeEffect === 'christmas-eve' ? '点亮平安夜小灯笼' : '逗一逗姜饼人'}
               aria-label={activeEffect === 'christmas-eve' ? '点击平安夜灯笼与平安果' : '点击圣诞姜饼人'}
               style={{
-                left: Math.round(leftPropLayout.x - leftPropLayout.hitWidth / 2),
+                left: Math.round(stageLayout.leftCluster.x - stageLayout.leftCluster.hitWidth / 2),
                 bottom: cardMetrics.radius,
-                width: leftPropLayout.hitWidth,
-                height: leftPropLayout.hitHeight,
+                width: stageLayout.leftCluster.hitWidth,
+                height: stageLayout.leftCluster.hitHeight,
               }}
               onClick={() => engineRef.current?.triggerLeftPropInteract()}
             />
           )}
-          {treeLayout?.visible && (
+          {stageLayout?.reindeer.visible && (
+            <button
+              type="button"
+              className="dsh-sfx-tree-hitbox"
+              title="摸一摸红鼻小驯鹿鲁道夫"
+              aria-label="点击红鼻小驯鹿互动"
+              style={{
+                left: Math.round(stageLayout.reindeer.x - stageLayout.reindeer.hitWidth / 2),
+                bottom: cardMetrics.radius,
+                width: stageLayout.reindeer.hitWidth,
+                height: stageLayout.reindeer.hitHeight,
+              }}
+              onClick={() => engineRef.current?.triggerReindeerInteract()}
+            />
+          )}
+          {stageLayout?.santa.visible && (
+            <button
+              type="button"
+              className="dsh-sfx-tree-hitbox"
+              title="找圣诞老人领圣诞宝物"
+              aria-label="点击圣诞老人撒出圣诞宝物"
+              style={{
+                left: Math.round(stageLayout.santa.x - stageLayout.santa.hitWidth / 2),
+                bottom: cardMetrics.radius,
+                width: stageLayout.santa.hitWidth,
+                height: stageLayout.santa.hitHeight,
+              }}
+              onClick={() => engineRef.current?.triggerSantaInteract()}
+            />
+          )}
+          {stageLayout?.tree.visible && (
             <button
               type="button"
               className="dsh-sfx-tree-hitbox"
               title="点一点圣诞树"
-              aria-label="点击圣诞树撒出小礼物"
+              aria-label="点击圣诞树撒出圣诞宝物"
               style={{
-                left: Math.round(treeLayout.x - treeLayout.hitWidth / 2),
+                left: Math.round(stageLayout.tree.x - stageLayout.tree.hitWidth / 2),
                 bottom: cardMetrics.radius,
-                width: treeLayout.hitWidth,
-                height: treeLayout.hitHeight,
+                width: stageLayout.tree.hitWidth,
+                height: stageLayout.tree.hitHeight,
               }}
               onClick={() => engineRef.current?.triggerTreeBurst()}
             />

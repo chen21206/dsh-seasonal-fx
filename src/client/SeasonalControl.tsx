@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
+import { FESTIVAL_MODE_OPTIONS } from './festivals'
 import type { SeasonalFxStore } from './store'
 import type { DensityLevel, EffectKind, EffectMode, GrowthSpeed } from './types'
 
-const MODE_OPTIONS: ReadonlyArray<{ value: EffectMode; label: string; icon: string }> = [
+const SEASON_MODE_OPTIONS: ReadonlyArray<{ value: EffectMode; label: string; icon: string }> = [
   { value: 'auto', label: '自动', icon: '✨' },
   { value: 'snow', label: '飘雪', icon: '❄️' },
-  { value: 'christmas-eve', label: '平安夜', icon: '🌟' },
-  { value: 'christmas', label: '圣诞节', icon: '🎄' },
   { value: 'rain', label: '细雨', icon: '🌧️' },
   { value: 'sakura', label: '樱花', icon: '🌸' },
   { value: 'firefly', label: '萤火', icon: '🪲' },
@@ -148,10 +147,10 @@ export function createSeasonalControl(store: SeasonalFxStore) {
 
             <div className="dsh-sfx-section">
               <div className="dsh-sfx-label-row">
-                <span>特效模式</span>
+                <span>日常季节</span>
               </div>
               <div className="dsh-sfx-pills">
-                {MODE_OPTIONS.map((opt) => (
+                {SEASON_MODE_OPTIONS.map((opt) => (
                   <button
                     key={opt.value}
                     type="button"
@@ -160,6 +159,25 @@ export function createSeasonalControl(store: SeasonalFxStore) {
                     onClick={() => store.updatePrefs({ mode: opt.value })}
                   >
                     {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="dsh-sfx-section">
+              <div className="dsh-sfx-label-row">
+                <span>节日限定</span>
+              </div>
+              <div className="dsh-sfx-pills">
+                {FESTIVAL_MODE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    className="dsh-sfx-pill"
+                    data-selected={snap.prefs.mode === opt.value ? 'true' : 'false'}
+                    onClick={() => store.updatePrefs({ mode: opt.value })}
+                  >
+                    {opt.icon} {opt.label}
                   </button>
                 ))}
               </div>
@@ -227,33 +245,7 @@ export function createSeasonalControl(store: SeasonalFxStore) {
 
             <div className="dsh-sfx-section">
               <div className="dsh-sfx-label-row">
-                <span>粒子密度</span>
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <label className="dsh-sfx-switch">
-                    <input
-                      type="checkbox"
-                      checked={snap.prefs.sceneProps ?? true}
-                      onChange={(e) => store.updatePrefs({ sceneProps: e.target.checked })}
-                    />
-                    装饰物品
-                  </label>
-                  <label className="dsh-sfx-switch">
-                    <input
-                      type="checkbox"
-                      checked={snap.prefs.lootBeams ?? true}
-                      onChange={(e) => store.updatePrefs({ lootBeams: e.target.checked })}
-                    />
-                    掉宝光柱
-                  </label>
-                  <label className="dsh-sfx-switch">
-                    <input
-                      type="checkbox"
-                      checked={snap.prefs.cornerDecor}
-                      onChange={(e) => store.updatePrefs({ cornerDecor: e.target.checked })}
-                    />
-                    对角美化
-                  </label>
-                </div>
+                <span style={{ whiteSpace: 'nowrap' }}>粒子密度</span>
               </div>
               <div className="dsh-sfx-pills">
                 {DENSITY_OPTIONS.map((opt) => (
@@ -267,6 +259,32 @@ export function createSeasonalControl(store: SeasonalFxStore) {
                     {opt.label}
                   </button>
                 ))}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginTop: 4 }}>
+                <label className="dsh-sfx-switch">
+                  <input
+                    type="checkbox"
+                    checked={snap.prefs.sceneProps ?? true}
+                    onChange={(e) => store.updatePrefs({ sceneProps: e.target.checked })}
+                  />
+                  装饰物品
+                </label>
+                <label className="dsh-sfx-switch">
+                  <input
+                    type="checkbox"
+                    checked={snap.prefs.lootBeams ?? true}
+                    onChange={(e) => store.updatePrefs({ lootBeams: e.target.checked })}
+                  />
+                  掉宝光柱
+                </label>
+                <label className="dsh-sfx-switch">
+                  <input
+                    type="checkbox"
+                    checked={snap.prefs.cornerDecor}
+                    onChange={(e) => store.updatePrefs({ cornerDecor: e.target.checked })}
+                  />
+                  对角美化
+                </label>
               </div>
             </div>
 

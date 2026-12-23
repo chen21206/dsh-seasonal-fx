@@ -1,17 +1,21 @@
-import { drawSantaSleigh, getLeftPropLayout } from './christmasArt'
+import { isChristmasEffect, isWinterSceneEffect } from './festivals'
+import {
+  drawHolidayLootItem,
+  drawSantaSleigh,
+  getHolidayStageLayout,
+  rollHolidayLootKind,
+  type HolidayLootKind,
+} from './festivals/christmasProps'
 import {
   BURST_GIFT_PALETTES,
   drawGiftBoxSprite,
   getChristmasTreeLayout,
   renderSceneProps,
   type GiftBoxPalette,
-  type WinterSceneVariant,
 } from './sceneProps'
 import type { DensityLevel, EffectKind, GrowthSpeed } from './types'
 
-function isSnowFamily(effect: EffectKind): effect is WinterSceneVariant {
-  return effect === 'snow' || effect === 'christmas-eve' || effect === 'christmas'
-}
+const isSnowFamily = isWinterSceneEffect
 
 export interface EffectRenderOptions {
   effect: EffectKind
@@ -100,6 +104,8 @@ interface BurstGift {
   targetRotation: number
   spin: number
   palette: GiftBoxPalette
+  kind: HolidayLootKind
+  accentColor: string
   rarity: LootRarity
   trail: Array<{ x: number; y: number; age: number }>
   bouncesLeft: number
@@ -233,6 +239,8 @@ export class SeasonalParticleEngine {
   private grassBlades: GrassBlade[] = []
   private burstGifts: BurstGift[] = []
   private treeShakeElapsed: number | null = null
+  private santaInteractElapsed: number | null = null
+  private reindeerInteractElapsed: number | null = null
   private leftInteractElapsed: number | null = null
   private sleigh: {
     active: boolean
@@ -256,7 +264,7 @@ export class SeasonalParticleEngine {
     baseY: 42,
     arcAmp: 12,
     pitch: 0,
-    cooldown: 0.9,
+    cooldown: 0.6,
     dropsLeft: 0,
     nextDropX: 0,
     sparkleTimer: 0,
@@ -302,9 +310,11 @@ export class SeasonalParticleEngine {
       this.splashes = []
       this.burstGifts = []
       this.treeShakeElapsed = null
+      this.santaInteractElapsed = null
+      this.reindeerInteractElapsed = null
       this.leftInteractElapsed = null
       this.sleigh.active = false
-      this.sleigh.cooldown = 0.9
+      this.sleigh.cooldown = 0.6
       this.resetAccumulation(false)
       this.rebuild()
       return
@@ -370,20 +380,75 @@ export class SeasonalParticleEngine {
     this.spawnSnowPuff(tree.x, originY - 6 * tree.scale, 8, true)
   }
 
+  /** Clicking Santa shakes his plump gift sack to toss 3–5 assorted Christmas treasures outward! */
+  triggerSantaInteract(): void {
+    const { effect } = this.options
+    if (effect !== 'christmas' || this.options.sceneProps === false) return
+    const layout = getHolidayStageLayout(this.width, effect)
+    if (!layout.santa.visible) return
+
+    this.santaInteractElapsed = 0
+    const baseY =
+      this.platformY(layout.santa.x) -
+      (this.cornerTaper(layout.santa.x) > 0 ? this.samplePileAt(layout.santa.x) : 0)
+    const giftCount = 3 + Math.floor(Math.random() * 3)
+    this.spawnLootGiftsFromPoint(layout.santa.x - 6, baseY - 26 * layout.santa.scale, giftCount, layout.santa.scale, -180, 270)
+    this.spawnSnowPuff(layout.santa.x, baseY - 24 * layout.santa.scale, 10, true)
+  }
+
+  /** Clicking Rudolph reindeer triggers a cheerful prance, glowing red nose flash & golden jingle sparkles! */
+  triggerReindeerInteract(): void {
+    const { effect } = this.options
+    if (!isChristmasEffect(effect) || this.options.sceneProps === false) return
+    const layout = getHolidayStageLayout(this.width, effect)
+    if (!layout.reindeer.visible) return
+
+    this.reindeerInteractElapsed = 0
+    const baseY =
+      this.platformY(layout.reindeer.x) -
+      (this.cornerTaper(layout.reindeer.x) > 0 ? this.samplePileAt(layout.reindeer.x) : 0)
+    // Toss 1–2 festive bells / candy canes when Rudolph prances
+    this.spawnLootGiftsFromPoint(
+      layout.reindeer.x + 6,
+      baseY - 20 * layout.reindeer.scale,
+      Math.random() < 0.5 ? 2 : 1,
+      layout.reindeer.scale,
+      -110,
+      190,
+      -175,
+      -120,
+    )
+    for (let i = 0; i < 10; i++) {
+      const p = this.spawn(false)
+      p.x = layout.reindeer.x + rand(-10, 14)
+      p.y = baseY - rand(14, 30) * layout.reindeer.scale
+      p.vx = rand(-55, 65)
+      p.vy = rand(-92, -30)
+      p.size = rand(1.6, 2.7)
+      p.color = i % 3 === 0 ? '#ff5252' : pick(this.options.dark ? EVE_STAR_COLORS_DARK : EVE_STAR_COLORS_LIGHT)
+      p.leafVariant = 1
+      p.burst = true
+      p.life = 0
+      p.maxLife = rand(0.55, 0.95)
+      this.particles.push(p)
+    }
+  }
+
   /** Clicking the left holiday prop (Eve lantern/apple or Christmas gingerbread) triggers a festive reaction. */
   triggerLeftPropInteract(): void {
     const { effect } = this.options
-    if ((effect !== 'christmas-eve' && effect !== 'christmas') || this.options.sceneProps === false) return
-    const leftProp = getLeftPropLayout(this.width, effect)
-    if (!leftProp.visible) return
+    if (!isChristmasEffect(effect) || this.options.sceneProps === false) return
+    const layout = getHolidayStageLayout(this.width, effect)
+    if (!layout.leftCluster.visible) return
 
     this.leftInteractElapsed = 0
-    const baseY = this.platformY(leftProp.x) - (this.cornerTaper(leftProp.x) > 0 ? this.samplePileAt(leftProp.x) : 0)
+    const lx = layout.leftCluster.x
+    const baseY = this.platformY(lx) - (this.cornerTaper(lx) > 0 ? this.samplePileAt(lx) : 0)
     const count = effect === 'christmas' ? 12 : 10
     for (let i = 0; i < count; i++) {
       const p = this.spawn(false)
-      p.x = leftProp.x + rand(-14, 14)
-      p.y = baseY - rand(12, 34) * leftProp.scale
+      p.x = lx + rand(-14, 14)
+      p.y = baseY - rand(12, 34) * layout.leftCluster.scale
       p.vx = rand(-64, 72)
       p.vy = rand(-98, -32)
       p.size = rand(1.6, 2.8)
@@ -399,13 +464,13 @@ export class SeasonalParticleEngine {
     }
   }
 
-  /** Clicking Santa's flying sleigh drops 3–4 bonus airborne gift boxes + golden stardust! */
+  /** Clicking Santa's flying sleigh drops 3–4 bonus assorted Christmas treasures + golden stardust! */
   tryClickSleigh(localX: number, localY: number): boolean {
     if (!this.sleigh.active || this.options.sceneProps === false) return false
-    if (Math.abs(localX - this.sleigh.x) <= 44 && Math.abs(localY - this.sleigh.y) <= 22) {
-      const count = 3 + Math.floor(Math.random() * 2) // 3–4 gifts
-      this.spawnLootGiftsFromPoint(this.sleigh.x, this.sleigh.y + 4, count, 0.96, -120, 240, -90, -25)
-      this.spawnSnowPuff(this.sleigh.x, this.sleigh.y, 12, true)
+    if (Math.abs(localX - this.sleigh.x) <= 58 && Math.abs(localY - this.sleigh.y) <= 26) {
+      const count = 3 + Math.floor(Math.random() * 2) // 3–4 drops
+      this.spawnLootGiftsFromPoint(this.sleigh.x, this.sleigh.y + 4, count, 1.0, -135, 270, -95, -25)
+      this.spawnSnowPuff(this.sleigh.x, this.sleigh.y, 14, true)
       return true
     }
     return false
@@ -421,12 +486,14 @@ export class SeasonalParticleEngine {
     vyMin = -225,
     vyMax = -148,
   ): void {
+    const festive = isChristmasEffect(this.options.effect)
+    const baubleColors = ['#ef4444', '#38bdf8', '#facc15', '#22c55e', '#d946ef']
     for (let i = 0; i < giftCount; i++) {
       const t = giftCount === 1 ? 0.5 : i / (giftCount - 1)
       const vx = vxStart + t * vxSpan + rand(-20, 20)
       const vy = rand(vyMin, vyMax)
-      const w = rand(7.8, 10.6) * scale
-      const h = rand(6.8, 9.2) * scale
+      const w = rand(8.4, 11.2) * scale
+      const h = rand(7.4, 9.8) * scale
       this.burstGifts.push({
         x: originX + rand(-8, 8) * scale,
         y: originY + rand(-10, 6) * scale,
@@ -438,6 +505,8 @@ export class SeasonalParticleEngine {
         targetRotation: rand(-0.1, 0.1),
         spin: (vx < 0 ? -1 : 1) * rand(4.5, 9.5),
         palette: pick(BURST_GIFT_PALETTES),
+        kind: rollHolidayLootKind(festive),
+        accentColor: pick(baubleColors),
         rarity: rollLootRarity(),
         trail: [],
         bouncesLeft: Math.random() < 0.5 ? 1 : 2,
@@ -1430,6 +1499,18 @@ export class SeasonalParticleEngine {
         this.treeShakeElapsed = null
       }
     }
+    if (this.santaInteractElapsed !== null) {
+      this.santaInteractElapsed += dt
+      if (this.santaInteractElapsed >= 0.8) {
+        this.santaInteractElapsed = null
+      }
+    }
+    if (this.reindeerInteractElapsed !== null) {
+      this.reindeerInteractElapsed += dt
+      if (this.reindeerInteractElapsed >= 0.88) {
+        this.reindeerInteractElapsed = null
+      }
+    }
     if (this.leftInteractElapsed !== null) {
       this.leftInteractElapsed += dt
       if (this.leftInteractElapsed >= 0.95) {
@@ -1978,9 +2059,9 @@ export class SeasonalParticleEngine {
           : Math.max(this.width * 0.18, s.x - rand(75, 150))
     }
 
-    if ((s.direction === 1 && s.x > this.width + 80) || (s.direction === -1 && s.x < -80)) {
+    if ((s.direction === 1 && s.x > this.width + 95) || (s.direction === -1 && s.x < -95)) {
       s.active = false
-      s.cooldown = effect === 'christmas-eve' ? rand(10, 15) : rand(12, 18)
+      s.cooldown = effect === 'christmas-eve' ? rand(5.5, 8.5) : rand(6.5, 9.5)
     }
   }
 
@@ -2109,14 +2190,18 @@ export class SeasonalParticleEngine {
         ctx.restore()
       }
 
-      // 3. Draw the gift box sprite on top of the beam base
+      // 3. Draw the festive loot item sprite on top of the beam base (gift, candy cane, bell, gingerbread, stocking, bauble, apple, star)
       ctx.save()
       ctx.globalAlpha = g.alpha
       ctx.translate(g.x, g.y)
       ctx.translate(0, -g.h * 0.5)
       ctx.rotate(g.rotation)
       ctx.translate(0, g.h * 0.5)
-      drawGiftBoxSprite(ctx, g.w, g.h, g.palette, dark, g.landed)
+      if (g.kind === 'gift') {
+        drawGiftBoxSprite(ctx, g.w, g.h, g.palette, dark, g.landed)
+      } else {
+        drawHolidayLootItem(ctx, g.kind, Math.max(g.w, g.h), g.accentColor, dark, g.landed)
+      }
       ctx.restore()
     }
   }
@@ -2130,7 +2215,7 @@ export class SeasonalParticleEngine {
     if (isSnowFamily(effect) && this.options.sceneProps !== false) {
       if (this.sleigh.active) {
         const s = this.sleigh
-        const sleighScale = this.width < 380 ? 0.72 : 0.86
+        const sleighScale = this.width < 380 ? 0.92 : 1.12
         drawSantaSleigh(ctx, s.x, s.y, sleighScale, s.direction, s.pitch, this.elapsed, dark)
       }
       renderSceneProps(ctx, {
@@ -2140,6 +2225,8 @@ export class SeasonalParticleEngine {
         dark,
         surfaceY: (x) => this.platformY(x) - (this.cornerTaper(x) > 0 ? this.samplePileAt(x) : 0),
         treeShakeElapsed: this.treeShakeElapsed,
+        santaInteractElapsed: this.santaInteractElapsed,
+        reindeerInteractElapsed: this.reindeerInteractElapsed,
         leftInteractElapsed: this.leftInteractElapsed,
       })
       this.renderBurstGifts(ctx, dark)
